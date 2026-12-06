@@ -78,6 +78,9 @@ namespace Playnite.Atrio
 
             /// <summary>Packages already looked at, by path, with their size and date.</summary>
             public Dictionary<string, string> Packages { get; set; } = new Dictionary<string, string>();
+
+            /// <summary>The last time the folders the client leaves in Temp were cleaned (<see cref="OptiScalerTransactions"/>).</summary>
+            public DateTime? TransactionsCleaned { get; set; }
         }
 
         private static readonly ILogger logger = LogManager.GetLogger();
@@ -246,6 +249,24 @@ namespace Playnite.Atrio
         }
 
         /// <summary>For the tests.</summary>
+        /// <summary>The last time the folders the client leaves in Temp were cleaned. Null if never.</summary>
+        public static DateTime? GetTransactionsCleaned()
+        {
+            lock (stateLock)
+            {
+                return LoadState().TransactionsCleaned;
+            }
+        }
+
+        public static void SetTransactionsCleaned(DateTime date)
+        {
+            lock (stateLock)
+            {
+                LoadState().TransactionsCleaned = date;
+                SaveState();
+            }
+        }
+
         public static void ForgetState()
         {
             lock (stateLock)

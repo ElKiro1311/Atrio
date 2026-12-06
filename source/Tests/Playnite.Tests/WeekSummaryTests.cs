@@ -4,6 +4,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
 
 namespace Playnite.Tests
 {
@@ -213,6 +218,60 @@ namespace Playnite.Tests
             Assert.IsFalse(LightWhilePlaying.ShouldLighten(true, false, true, t.AddMinutes(1), ref hiddenFrom, ref last));
             Assert.IsFalse(LightWhilePlaying.ShouldLighten(false, true, true, t.AddMinutes(2), ref hiddenFrom, ref last));
             Assert.IsFalse(LightWhilePlaying.ShouldLighten(false, true, true, t.AddMinutes(3), ref hiddenFrom, ref last));
+        }
+
+        [Test]
+        [Apartment(ApartmentState.STA)]
+        public void LightWhilePlayingCopiesTest()
+        {
+            // A copy on the card as its own value, from its style, from a binding and from a DynamicResource; and none.
+            var own = new BitmapCache();
+            var withOwn = new Border { CacheMode = own };
+            var style = new Style(typeof(Border));
+            style.Setters.Add(new Setter(UIElement.CacheModeProperty, new BitmapCache()));
+            var styled = new Border { Style = style };
+            var bindingSource = new BitmapCache();
+            var bound = new Border();
+            BindingOperations.SetBinding(bound, UIElement.CacheModeProperty, new Binding { Source = bindingSource });
+            var dynamic = new Border();
+            dynamic.Resources["cache"] = new BitmapCache();
+            dynamic.SetResourceReference(UIElement.CacheModeProperty, "cache");
+            var plain = new Border();
+            var inner = new Grid();
+            inner.Children.Add(styled);
+            inner.Children.Add(bound);
+            var root = new Grid();
+            root.Children.Add(withOwn);
+            root.Children.Add(inner);
+            root.Children.Add(dynamic);
+            root.Children.Add(plain);
+            Assert.IsNotNull(styled.CacheMode);
+            Assert.AreSame(bindingSource, bound.CacheMode);
+            Assert.IsNotNull(dynamic.CacheMode);
+
+            var taken = new List<Tuple<WeakReference<UIElement>, object>>();
+            LightWhilePlaying.TakeCopiesAway(root, taken);
+            Assert.AreEqual(3, taken.Count);
+            Assert.IsNull(withOwn.CacheMode);
+            Assert.IsNull(styled.CacheMode);
+            Assert.IsNull(bound.CacheMode);
+            Assert.IsNotNull(dynamic.CacheMode, "A DynamicResource couldn't be given back: it keeps its copy.");
+
+            LightWhilePlaying.GiveCopiesBack(taken);
+            Assert.AreEqual(0, taken.Count);
+            Assert.AreSame(own, withOwn.CacheMode);
+            Assert.IsNotNull(styled.CacheMode);
+            Assert.AreEqual(DependencyProperty.UnsetValue, styled.ReadLocalValue(UIElement.CacheModeProperty), "Its style gives it again.");
+            Assert.AreSame(bindingSource, bound.CacheMode);
+            Assert.IsInstanceOf<BindingExpression>(bound.ReadLocalValue(UIElement.CacheModeProperty), "The binding is back, not only its value.");
+            Assert.IsNull(plain.CacheMode);
+
+            // Something gave it another copy meanwhile: that one stays.
+            LightWhilePlaying.TakeCopiesAway(root, taken);
+            var other = new BitmapCache();
+            withOwn.CacheMode = other;
+            LightWhilePlaying.GiveCopiesBack(taken);
+            Assert.AreSame(other, withOwn.CacheMode);
         }
     }
 }

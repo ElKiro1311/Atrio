@@ -1600,7 +1600,7 @@ Open new issue on Playnite's GitHub page with a request to fix corruption in you
     <sys:String x:Key="LOCAtrioCountOutsideToggle">Count playtime for games you open outside Atrio</sys:String>
     <sys:String x:Key="LOCAtrioCountOutsideHint">Only the time the game is in the foreground counts, so programs that stay open all day don't add hours. It goes to your library as if you had started the game from Atrio; if the store keeps its own count, its number wins at the next sync.</sys:String>
     <sys:String x:Key="LOCAtrioLightToggle">Use less memory while you play</sys:String>
-    <sys:String x:Key="LOCAtrioLightHint">With a game running and Atrio minimized, Atrio frees the images it keeps in memory. They load again when you come back.</sys:String>
+    <sys:String x:Key="LOCAtrioLightHint">With a game running and Atrio minimized, Atrio frees the images it keeps in memory and everything it holds on the graphics card, so the game can use it. It all loads again when you come back.</sys:String>
     <sys:String x:Key="LOCAtrioDownloads">Downloads</sys:String>
     <sys:String x:Key="LOCAtrioDownloadsTitle">Downloads and storage</sys:String>
     <sys:String x:Key="LOCAtrioDownloadsSubtitle">What's installing now, from any store, and how much space each drive has.</sys:String>

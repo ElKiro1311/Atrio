@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using Playnite.SDK;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -74,6 +75,7 @@ namespace Playnite.Atrio
         private static readonly UTF8Encoding utf8 = new UTF8Encoding(false);
 
         private readonly Process process;
+        private readonly int? processId;
         private readonly NamedPipeServerStream pipe;
         private readonly StreamReader reader;
         private readonly StreamWriter writer;
@@ -99,6 +101,14 @@ namespace Playnite.Atrio
         {
             Executable = executable;
             this.process = process;
+            try
+            {
+                processId = process.Id;
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
             this.pipe = pipe;
             reader = new StreamReader(pipe, utf8);
             writer = new StreamWriter(pipe, utf8) { NewLine = "\n" };
@@ -315,11 +325,18 @@ namespace Playnite.Atrio
             }
 
             var abandoned = false;
+            HashSet<string> transactions = null;
             try
             {
                 if (closed)
                 {
                     throw new OptiScalerException(OptiScalerException.NotSent, "OptiScaler Client closed while this question waited for its turn.");
+                }
+
+                if (method == "install" || method == "apply" || method == "uninstall")
+                {
+                    // What the client keeps in Temp while it changes the game, to know afterwards what this one left there.
+                    transactions = OptiScalerTransactions.List();
                 }
 
                 var id = Interlocked.Increment(ref lastId);
@@ -351,7 +368,11 @@ namespace Playnite.Atrio
                     // Nobody waits for it, but the program is still at it: the next question goes after its answer.
                     abandoned = true;
                     progress = null;
-                    var ignored = answer.Task.ContinueWith(a => Finish(a.Exception), TaskScheduler.Default);
+                    var ignored = answer.Task.ContinueWith(a =>
+                    {
+                        CleanTransactions(transactions);
+                        Finish(a.Exception);
+                    }, TaskScheduler.Default);
                     token.ThrowIfCancellationRequested();
                     if (!IsChanging)
                     {
@@ -368,9 +389,21 @@ namespace Playnite.Atrio
             {
                 if (!abandoned)
                 {
+                    // Before the next question can begin: a folder it makes is never taken for one of this.
+                    CleanTransactions(transactions);
                     Finish(null);
                 }
             }
+        }
+
+        /// <summary>
+        /// What the client left in Temp for this question goes. Its own program counts as one that may still be at it when
+        /// the pipe closed before the answer (stopped just as it began with the game, which it then finishes by itself):
+        /// its folder could be in use, and it waits for the daily pass. A program that ended isn't on the list anyway.
+        /// </summary>
+        private void CleanTransactions(HashSet<string> before)
+        {
+            OptiScalerTransactions.CleanAfterChange(before, closed ? (int?)null : processId);
         }
 
         private void Finish(Exception problem)

@@ -1597,7 +1597,7 @@ Abre un nuevo problema en la página de GitHub de Playnite con una solicitud par
     <sys:String x:Key="LOCAtrioCountOutsideToggle">Contar el tiempo de los juegos que abras fuera de Atrio</sys:String>
     <sys:String x:Key="LOCAtrioCountOutsideHint">Solo cuenta el rato que tienes el juego delante, así los programas que pasan el día abiertos no suman horas. Va a la biblioteca como si lo hubieras abierto desde Atrio; si la tienda cuenta su propio tiempo, manda su cifra en la siguiente sincronización.</sys:String>
     <sys:String x:Key="LOCAtrioLightToggle">Usar menos memoria mientras juegas</sys:String>
-    <sys:String x:Key="LOCAtrioLightHint">Con un juego abierto y Atrio minimizado, Atrio suelta las imágenes que guarda en memoria. Se vuelven a cargar cuando vuelves.</sys:String>
+    <sys:String x:Key="LOCAtrioLightHint">Con un juego abierto y Atrio minimizado, Atrio suelta las imágenes que guarda en memoria y todo lo que ocupa en la tarjeta gráfica, para que lo aproveche el juego. Todo se vuelve a cargar cuando vuelves.</sys:String>
     <sys:String x:Key="LOCAtrioDownloads">Descargas</sys:String>
     <sys:String x:Key="LOCAtrioDownloadsTitle">Descargas y almacenamiento</sys:String>
     <sys:String x:Key="LOCAtrioDownloadsSubtitle">Lo que se está instalando ahora, de cualquier tienda, y cuánto sitio queda en cada disco.</sys:String>

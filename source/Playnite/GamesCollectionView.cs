@@ -70,6 +70,7 @@ namespace Playnite
                     () => unifier.Settings.CountOutsidePlaytime,
                     () => PlayniteApplication.Current?.GamesEditor?.RunningGames.Keys.ToList() ?? new List<Guid>());
                 SaveBackups.Attach(Database, () => unifier.Settings.BackupSaves);
+                OptiScalerTransactions.Attach();
                 LightWhilePlaying.Attach(
                     PlayniteApplication.CurrentNative?.Dispatcher,
                     () => unifier.Settings.LightWhilePlaying,
