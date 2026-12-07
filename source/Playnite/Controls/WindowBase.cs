@@ -334,6 +334,19 @@ namespace Playnite.Controls
                     TextTitle.Visibility = ShowTitle == true ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
+
+            Atrio.MaximizedOnOneScreen.TemplateApplied(this);
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+
+            // Now that WindowChrome has hooked the window (it does it as this event is raised): the hook added last is
+            // asked first. Maximized, only the part of the window on its screen is drawn.
+            Atrio.MaximizedOnOneScreen.Attach(this);
+            // Opened while a game is open and Atrio let go of the graphics card: drawn without it from the start.
+            Atrio.LightWhilePlaying.WindowOpened(this);
         }
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)

@@ -49,6 +49,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OptiScalerVersionsTests.cs" Link="OptiScalerVersionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OptiScalerSettingsTests.cs" Link="OptiScalerSettingsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OptiScalerTransactionsTests.cs" Link="OptiScalerTransactionsTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\ScreenGeometryTests.cs" Link="ScreenGeometryTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />

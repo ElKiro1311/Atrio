@@ -24,6 +24,15 @@ namespace Playnite.Atrio
     /// to the game (measured: 228 MB to 0 with the window minimized). Without taking the copies away, a minimized or
     /// hidden window kept nearly all of it: WPF lets them go only when it draws, and such a window isn't drawn.
     /// With the window shown again, Atrio draws with the card again before anything is seen.
+    /// A window drawn with the card on more than one screen is the exception: WPF draws a part of it for each screen, and
+    /// when its device closes, Windows keeps on the card an image the size of the window until Atrio closes (measured:
+    /// 18.5 MB for a window of 3456x1408, 4 MB for one of 1000x900; again each time it's drawn like that). While a window
+    /// is like that, Atrio keeps the card and lets go only of the copies on it; one that gets like that once Atrio let go
+    /// keeps drawing with the card until it's on one screen. A window that was between two screens and isn't any more
+    /// leaves its image once, and nothing after that (measured): Atrio lets go of the card then. A window that opens while
+    /// Atrio let go of the card is drawn without it from the start. A maximized window doesn't reach the screen next to
+    /// it any more (<see cref="MaximizedOnOneScreen"/>). And if letting go of the card leaves more on it twice in a row
+    /// without that reason, Atrio keeps it from then on.
     /// </summary>
     public static class LightWhilePlaying
     {
@@ -36,6 +45,14 @@ namespace Playnite.Atrio
         /// <summary>Windows takes the memory back once WPF draws again without the card: a moment after asking.</summary>
         public static readonly TimeSpan CardSettles = TimeSpan.FromSeconds(3);
 
+        /// <summary>If something is still on the card then, it's looked at again this much later, before deciding.</summary>
+        public static readonly TimeSpan CardSettlesSlowly = TimeSpan.FromSeconds(10);
+
+        /// <summary>Less than this left on the card once Atrio let go of it is nothing (measured: 0 MB, each time).</summary>
+        public const long NothingLeft = 1048576;
+
+        private const int WM_WINDOWPOSCHANGED = 0x0047;
+
         private static readonly ILogger logger = LogManager.GetLogger();
         private static DispatcherTimer timer;
         private static Func<bool> isEnabled;
@@ -45,11 +62,34 @@ namespace Playnite.Atrio
         private static Window watchedWindow;
         private static bool cardLetGo;
         private static bool lettingGoOfCard;
+        private static bool keepingCard;
+        private static bool cardLeavesMore;
+        private static bool wereOnSeveralScreens;
+        private static bool letGoAfterSeveralScreens;
+        private static bool screensFailed;
+        private static int timesLetGo;
+        private static int timesLeftMore;
+        private static int windowsSwitched;
+        private static long? leftBehind;
         private static readonly Dictionary<HwndSource, RenderMode> windowsWithoutCard = new Dictionary<HwndSource, RenderMode>();
         private static readonly List<Tuple<WeakReference<UIElement>, object>> copiesTakenAway = new List<Tuple<WeakReference<UIElement>, object>>();
+        private static readonly HashSet<HwndSource> windowsWatched = new HashSet<HwndSource>();
+        private static readonly HashSet<HwndSource> windowsOnSeveralScreens = new HashSet<HwndSource>();
 
-        /// <summary>Atrio draws without the graphics card now, because a game is open and its window isn't seen.</summary>
+        // HwndSource keeps its hooks only weakly: the delegate is kept here.
+        private static readonly HwndSourceHook screensHook = ScreensHook;
+
+        /// <summary>
+        /// Atrio let go of what it holds on the graphics card, because a game is open and its window isn't seen: of all of
+        /// it, drawing without the card, or only of the copies on it while it keeps the card (<see cref="IsCardKept"/>).
+        /// </summary>
         public static bool IsCardLetGo => cardLetGo;
+
+        /// <summary>This time Atrio kept the card and let go only of the copies on it.</summary>
+        public static bool IsCardKept => cardLetGo && keepingCard;
+
+        /// <summary>The windows of Atrio on more than one screen, as they were last drawn with the card.</summary>
+        public static int WindowsOnSeveralScreens => windowsOnSeveralScreens.Count(a => !a.IsDisposed);
 
         public static void Attach(Dispatcher dispatcher, Func<bool> enabled, Func<bool> gameOpen)
         {
@@ -60,6 +100,10 @@ namespace Playnite.Atrio
 
             isEnabled = enabled;
             isGameOpen = gameOpen;
+
+            // Where each window is drawn, from the moment it's shown; also those already open.
+            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler(Window_Loaded));
+            dispatcher.BeginInvoke(new Action(WatchAllScreens), DispatcherPriority.Background);
             timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(10) };
             timer.Tick += (_, __) => Check(DateTime.Now);
             timer.Start();
@@ -100,12 +144,45 @@ namespace Playnite.Atrio
             return true;
         }
 
+        /// <summary>
+        /// Whether letting go of the card left more on it than the time before (what stayed then, null the first time):
+        /// something stays behind each time, and each time would add more. Once is allowed, as something can stay anyway.
+        /// </summary>
+        public static bool LeavesMore(long? before, long now)
+        {
+            return before != null && now >= NothingLeft && now - before.Value >= NothingLeft;
+        }
+
+        /// <summary>
+        /// What one more time letting go of the card says (what stayed on it the time before, null the first time): true
+        /// when Atrio should keep the card from now on. More than the time before once can be anything (a window that was
+        /// still closing, a counter a bit late); twice in a row, letting go leaves more each time. A window that was
+        /// between two screens explains it (it leaves its image once): that time neither counts nor clears what counted.
+        /// </summary>
+        public static bool KeepsLeavingMore(long? before, long now, bool explained, ref int timesMore)
+        {
+            if (explained)
+            {
+                return false;
+            }
+
+            if (!LeavesMore(before, now))
+            {
+                timesMore = 0;
+                return false;
+            }
+
+            timesMore++;
+            return timesMore >= 2;
+        }
+
         private static void Check(DateTime now)
         {
             try
             {
                 var window = Application.Current?.MainWindow;
                 Watch(window);
+                WatchAllScreens();
                 var hidden = IsWindowHidden(window);
                 if (!hidden)
                 {
@@ -114,8 +191,8 @@ namespace Playnite.Atrio
                 }
                 else if (cardLetGo)
                 {
-                    // A window opened while the game goes on (a notice, a dialog) draws without the card too.
-                    SwitchWindowsToSoftware();
+                    // A window opened while the game goes on (a notice, a dialog) lets go of the card too.
+                    LetGoOfWindows();
                 }
 
                 if (ShouldLighten(isEnabled?.Invoke() == true, isGameOpen?.Invoke() == true, hidden, now, ref hiddenSince, ref lastLight))
@@ -168,12 +245,159 @@ namespace Playnite.Atrio
             {
                 if (!IsWindowHidden(window))
                 {
+                    // Seen again, even for a moment (Check looks only every 10 seconds and can miss it): the next time it's
+                    // hidden is a new time, with its own wait. Without this, after a quick look at Atrio during a game it
+                    // took the card back and kept it until ten minutes after the last time it let go (Again).
+                    hiddenSince = null;
                     TakeCardBack();
                 }
             }
             catch (Exception e)
             {
                 logger.Error(e, "Failed to draw with the graphics card again.");
+            }
+        }
+
+        /// <summary>
+        /// A window that opens while Atrio let go of the card draws without it from the start: drawn with the card first,
+        /// and between two screens, it would leave its image on it once it changed. Called before the window is shown.
+        /// </summary>
+        public static void WindowOpened(Window window)
+        {
+            try
+            {
+                // Only the windows of the thread that lets go (another one's would refuse to be touched from there).
+                if (!cardLetGo || keepingCard || timer == null || !timer.Dispatcher.CheckAccess() ||
+                    !(HwndSource.FromHwnd(new WindowInteropHelper(window).Handle) is HwndSource source) || source.IsDisposed ||
+                    !(source.CompositionTarget is HwndTarget target) || windowsWithoutCard.ContainsKey(source))
+                {
+                    return;
+                }
+
+                windowsWithoutCard[source] = target.RenderMode;
+                if (target.RenderMode != RenderMode.SoftwareOnly)
+                {
+                    target.RenderMode = RenderMode.SoftwareOnly;
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "Failed to draw a new window without the graphics card.");
+            }
+        }
+
+        private static void Window_Loaded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                // Only the windows of the thread that lets go: an add-on's window on a thread of its own isn't let go
+                // either, and what is noted here is touched only from that thread.
+                if (timer != null && timer.Dispatcher.CheckAccess() &&
+                    sender is Window window && PresentationSource.FromVisual(window) is HwndSource source)
+                {
+                    WatchScreens(source);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Error(ex, "Failed to watch where a window is drawn.");
+            }
+        }
+
+        private static void WatchAllScreens()
+        {
+            foreach (var source in OwnWindows())
+            {
+                WatchScreens(source);
+            }
+        }
+
+        /// <summary>From now on, each time the window moves, Atrio notes whether it's on more than one screen.</summary>
+        private static void WatchScreens(HwndSource source)
+        {
+            if (source.IsDisposed)
+            {
+                return;
+            }
+
+            if (windowsWatched.Add(source))
+            {
+                source.AddHook(screensHook);
+                source.Disposed += Source_Disposed;
+            }
+
+            LookAtScreens(source);
+        }
+
+        private static void Source_Disposed(object sender, EventArgs e)
+        {
+            if (sender is HwndSource source)
+            {
+                source.Disposed -= Source_Disposed;
+                windowsWatched.Remove(source);
+                windowsOnSeveralScreens.Remove(source);
+            }
+        }
+
+        private static IntPtr ScreensHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_WINDOWPOSCHANGED && !screensFailed && timer != null && timer.Dispatcher.CheckAccess())
+            {
+                try
+                {
+                    if (HwndSource.FromHwnd(hwnd) is HwndSource source)
+                    {
+                        LookAtScreens(source);
+                    }
+                }
+                catch (Exception e)
+                {
+                    // Once: a window being moved sends this many times a second.
+                    screensFailed = true;
+                    logger.Error(e, "Failed to look at where a window is drawn.");
+                }
+            }
+
+            return IntPtr.Zero;
+        }
+
+        /// <summary>
+        /// Notes whether the window is on more than one screen now, if it's drawn with the card and seen. Minimized or
+        /// hidden, it stays as it was last drawn: it comes back the same way.
+        /// </summary>
+        private static void LookAtScreens(HwndSource source)
+        {
+            if (source.IsDisposed || !(source.CompositionTarget is HwndTarget target))
+            {
+                return;
+            }
+
+            if (RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly || target.RenderMode == RenderMode.SoftwareOnly)
+            {
+                // Drawn without the card: nothing of it is there.
+                return;
+            }
+
+            var hwnd = source.Handle;
+            if (!ScreenGeometry.IsWindowVisible(hwnd) || ScreenGeometry.IsIconic(hwnd))
+            {
+                return;
+            }
+
+            var drawn = ScreenGeometry.ClientOnScreen(hwnd);
+            if (drawn == null)
+            {
+                return;
+            }
+
+            if (ScreenGeometry.ScreensUnder(drawn.Value, ScreenGeometry.Screens()) > 1)
+            {
+                windowsOnSeveralScreens.Add(source);
+                wereOnSeveralScreens = true;
+            }
+            else
+            {
+                windowsOnSeveralScreens.Remove(source);
             }
         }
 
@@ -186,6 +410,8 @@ namespace Playnite.Atrio
             }
 
             lettingGoOfCard = true;
+            var explained = false;
+            var decided = false;
             try
             {
                 var before = await Task.Run(() => VideoMemory.Read());
@@ -198,12 +424,67 @@ namespace Playnite.Atrio
                     return;
                 }
 
+                var thisTime = timesLetGo;
+                var kept = keepingCard;
+                var why = kept ? WhyKept() : null;
+
+                // A window was between two screens since the last time: it leaves its image this time, once.
+                explained = !kept && letGoAfterSeveralScreens;
                 var windows = windowsWithoutCard.Count;
                 var copies = copiesTakenAway.Count;
+                var switched = windowsSwitched;
+
+                // Seen again meanwhile, what is on the card is what Atrio draws again: that isn't measured.
+                bool stillLetGo() => cardLetGo && timesLetGo == thisTime;
                 await Task.Delay(CardSettles);
-                var after = await Task.Run(() => VideoMemory.Read());
+                var after = stillLetGo() ? await Task.Run(() => VideoMemory.Read()) : null;
+                if (!kept && stillLetGo() && after != null && after.Dedicated >= NothingLeft)
+                {
+                    // Windows may take a moment longer to take it back: one more look, before deciding anything. Without
+                    // it, nothing is decided.
+                    await Task.Delay(CardSettlesSlowly);
+                    after = stillLetGo() ? await Task.Run(() => VideoMemory.Read()) : null;
+                }
+
+                if (!stillLetGo())
+                {
+                    logger.Info($"{(kept ? "Kept" : "Let go of")} the graphics card while a game is open ({Describe(before)} before), " +
+                        "but Atrio was seen again before what was left could be measured.");
+                    return;
+                }
+
+                if (kept)
+                {
+                    logger.Info($"Kept the graphics card while a game is open, because {why}: {Describe(before)} -> {Describe(after)} " +
+                        $"(cached copies dropped: {copies}).");
+                    return;
+                }
+
                 logger.Info($"Let go of the graphics card while a game is open: {Describe(before)} -> {Describe(after)} " +
-                    $"(windows drawn without it: {windows}; cached copies dropped: {copies}).");
+                    $"(windows drawn without it: {windows}; cached copies dropped: {copies}" +
+                    $"{(explained ? "; a window was on more than one screen since the last time, and leaves its image once" : "")}).");
+                if (after == null)
+                {
+                    return;
+                }
+
+                if (windowsSwitched != switched || OwnWindows().Any(a => a.CompositionTarget != null && !windowsWithoutCard.ContainsKey(a)))
+                {
+                    // A window drew with the card meanwhile (one that opened, or one between two screens): what is on it
+                    // isn't only what stayed.
+                    logger.Info("A window of Atrio drew with the graphics card meanwhile: this time isn't compared with the time before.");
+                    return;
+                }
+
+                decided = true;
+                if (KeepsLeavingMore(leftBehind, after.Dedicated, explained, ref timesLeftMore))
+                {
+                    cardLeavesMore = true;
+                    logger.Warn($"Letting go of the graphics card left more on it than the time before, twice in a row ({Describe(leftBehind)} -> " +
+                        $"{Describe(after)}): from now on Atrio keeps it while a game is open, and lets go only of the copies on it.");
+                }
+
+                leftBehind = after.Dedicated;
             }
             catch (Exception e)
             {
@@ -211,18 +492,43 @@ namespace Playnite.Atrio
             }
             finally
             {
+                if (explained && !decided)
+                {
+                    // Nothing measured: the window that was between two screens may have left its image this time, and
+                    // the next time is explained by it too.
+                    wereOnSeveralScreens = true;
+                }
+
                 lettingGoOfCard = false;
             }
         }
 
+        private static string WhyKept()
+        {
+            if (cardLeavesMore)
+            {
+                return "letting go of it left more on it each time";
+            }
+
+            var names = windowsOnSeveralScreens.Where(a => !a.IsDisposed).Select(a => a.RootVisual?.GetType().Name ?? "a window").Distinct();
+            return $"a window is drawn on more than one screen ({string.Join(", ", names)}), and letting go of the card " +
+                "would leave an image of it there until Atrio closes";
+        }
+
         private static string Describe(VideoMemory.Usage usage)
         {
-            return usage == null ? "unknown" : $"{usage.Dedicated / 1048576} MB";
+            return usage == null ? "unknown" : Describe(usage.Dedicated);
+        }
+
+        private static string Describe(long? bytes)
+        {
+            return bytes == null ? "unknown" : $"{bytes / 1048576} MB";
         }
 
         /// <summary>
-        /// From now on Atrio draws without the graphics card, until its window is seen again. False when it already did,
-        /// or when the person draws without the card anyway (the setting, or --forcesoftwarerender): there's nothing to give.
+        /// From now on Atrio lets go of the card, until its window is seen again: drawing without it, or, while a window
+        /// is on more than one screen, only taking the copies on it away. False when it already did, or when the person
+        /// draws without the card anyway (the setting, or --forcesoftwarerender): there's nothing to give.
         /// </summary>
         public static bool LetGoOfCardNow()
         {
@@ -231,8 +537,18 @@ namespace Playnite.Atrio
                 return false;
             }
 
+            // Where each window is, in case one moved without telling.
+            WatchAllScreens();
             cardLetGo = true;
-            SwitchWindowsToSoftware();
+            timesLetGo++;
+            keepingCard = cardLeavesMore || WindowsOnSeveralScreens > 0;
+            if (!keepingCard)
+            {
+                letGoAfterSeveralScreens = wereOnSeveralScreens;
+                wereOnSeveralScreens = false;
+            }
+
+            LetGoOfWindows();
             return true;
         }
 
@@ -240,10 +556,10 @@ namespace Playnite.Atrio
         /// Every window of Atrio draws without the card, and the copies that elements keep of themselves on the card are
         /// taken away: WPF closes its device once nothing uses it, and that frees everything it held. It has to be each
         /// window: the way of drawing of the whole process (ProcessRenderMode) changed afterwards doesn't reach the
-        /// windows already open (measured: 258 MB before and after). What each window and element had is kept to give
-        /// it back. Also for the windows opened since, while the game goes on.
+        /// windows already open (measured: 258 MB before and after). Keeping the card, only the copies go. What each
+        /// window and element had is kept to give it back. Also for the windows opened since, while the game goes on.
         /// </summary>
-        private static void SwitchWindowsToSoftware()
+        private static void LetGoOfWindows()
         {
             var changed = false;
             foreach (var source in OwnWindows())
@@ -254,10 +570,18 @@ namespace Playnite.Atrio
                     continue;
                 }
 
+                if (!keepingCard && windowsOnSeveralScreens.Contains(source) && target.RenderMode != RenderMode.SoftwareOnly)
+                {
+                    // Drawn with the card on more than one screen since Atrio let go of it: drawn without it now, it would
+                    // leave its image on the card. It keeps drawing with it until it's on one screen; a later look lets go.
+                    continue;
+                }
+
                 windowsWithoutCard[source] = target.RenderMode;
-                if (target.RenderMode != RenderMode.SoftwareOnly)
+                if (!keepingCard && target.RenderMode != RenderMode.SoftwareOnly)
                 {
                     target.RenderMode = RenderMode.SoftwareOnly;
+                    windowsSwitched++;
                 }
 
                 if (source.RootVisual != null)
@@ -352,7 +676,9 @@ namespace Playnite.Atrio
                 return;
             }
 
+            var kept = keepingCard;
             cardLetGo = false;
+            keepingCard = false;
             GiveCopiesBack(copiesTakenAway);
             foreach (var window in windowsWithoutCard.ToList())
             {
@@ -364,7 +690,10 @@ namespace Playnite.Atrio
 
             windowsWithoutCard.Clear();
             AskForAFrame();
-            logger.Info("Drawing with the graphics card again.");
+
+            // Drawn with the card again: from now on it counts where each window is.
+            WatchAllScreens();
+            logger.Info(kept ? "Atrio is seen again: the cached copies are back." : "Drawing with the graphics card again.");
         }
 
         private static List<HwndSource> OwnWindows()
