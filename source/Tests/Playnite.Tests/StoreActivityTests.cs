@@ -78,6 +78,12 @@ namespace Playnite.Tests
             Assert.AreEqual("One two…", SteamMarkup.GetExcerpt("One two three four", 9));
             Assert.AreEqual("The end of … is here", SteamMarkup.ToText("The end of [spoiler]someone[/spoiler] is here"));
             Assert.AreEqual("a & b", SteamMarkup.HtmlToText("<p>a &amp;<br>b</p>"));
+
+            // As GOG writes its changes: a tag inside a line leaves no space before a comma or a point.
+            Assert.AreEqual("Patch 2.5 Edgerunners Content Added a new side quest, Clampdown, set before the events of Cyberpunk: Edgerunners 2. To unlock it, complete The Heist and two gigs.",
+                SteamMarkup.HtmlToText("<h4>Patch 2.5</h4><p><strong>Edgerunners Content</strong></p><ul><li>Added a new side quest, <i>Clampdown</i>, set before the events of <i>Cyberpunk: Edgerunners 2</i>. To unlock it, complete <i>The Heist </i>and two gigs.</li></ul>"));
+            Assert.AreEqual("One Two Three Four", SteamMarkup.HtmlToText("<h4>One</h4><p>Two</p><div>Three<img src=\"x.png\">Four</div>"));
+            Assert.AreEqual("A link, and bold.", SteamMarkup.HtmlToText("<a href=\"https://x\">A link</a>, and <b>bold</b>."));
         }
     }
 

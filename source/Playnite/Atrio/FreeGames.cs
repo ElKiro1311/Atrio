@@ -237,6 +237,7 @@ namespace Playnite.Atrio
                     if (saved != null)
                     {
                         saved.Games = saved.Games?.Where(a => a != null && !a.Title.IsNullOrWhiteSpace()).ToList() ?? new List<FreeGame>();
+                        saved.Games.ForEach(FixEpicPage);
                         saved.News = saved.News?.Where(a => a != null && !a.Title.IsNullOrWhiteSpace()).ToList() ?? new List<FreeGameNews>();
                         lock (sync)
                         {
@@ -558,6 +559,35 @@ namespace Playnite.Atrio
         private static string Text(JToken token) => token != null && (token.Type == JTokenType.String || token.Type == JTokenType.Integer) ? (string)token : null;
 
         /// <summary>
+        /// The name of a page of the store of Epic, as «knightica-3be45c», or null. Its mystery games come with «[]» instead
+        /// of one until they are shown: a link with it goes to a page that isn't there.
+        /// </summary>
+        private static string EpicPage(string slug)
+        {
+            var page = slug?.Trim().Trim('/');
+            return !page.IsNullOrEmpty() && Regex.IsMatch(page, @"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9._-]+)*$") ? page : null;
+        }
+
+        /// <summary>
+        /// A gift of Epic saved with «[]» as its page, before 1.17.2: its link goes to Epic's free games, as a new one
+        /// would, instead of to a page that isn't there.
+        /// </summary>
+        public static void FixEpicPage(FreeGame game)
+        {
+            if (game == null || (game.Store ?? FreeGame.Epic) != FreeGame.Epic || game.StoreId == null || EpicPage(game.StoreId) != null)
+            {
+                return;
+            }
+
+            game.StoreId = null;
+            var store = Regex.Match(game.Url ?? string.Empty, @"^(https://store\.epicgames\.com/[^/]+)/p/");
+            if (store.Success)
+            {
+                game.Url = store.Groups[1].Value + "/free-games";
+            }
+        }
+
+        /// <summary>
         /// The offers of the answer of Epic where the price goes down to nothing: the one of now, and the next. The
         /// store marks a gift as an offer of 0 % of the price, whatever the game cost.
         /// </summary>
@@ -611,10 +641,10 @@ namespace Playnite.Atrio
                     continue;
                 }
 
-                string slugOf(JToken token) => List(token).OfType<JObject>().Select(a => Text(a["pageSlug"])).FirstOrDefault(a => !a.IsNullOrEmpty());
-                var slug = slugOf(Obj(element["catalogNs"])?["mappings"]) ?? slugOf(element["offerMappings"]) ?? Text(element["productSlug"]);
-                found.StoreId = slug?.Trim('/');
-                found.Url = slug.IsNullOrEmpty() ? $"https://store.epicgames.com/{locale}/free-games" : $"https://store.epicgames.com/{locale}/p/{slug.Trim('/')}";
+                string slugOf(JToken token) => List(token).OfType<JObject>().Select(a => EpicPage(Text(a["pageSlug"]))).FirstOrDefault(a => a != null);
+                var slug = slugOf(Obj(element["catalogNs"])?["mappings"]) ?? slugOf(element["offerMappings"]) ?? EpicPage(Text(element["productSlug"]));
+                found.StoreId = slug;
+                found.Url = slug == null ? $"https://store.epicgames.com/{locale}/free-games" : $"https://store.epicgames.com/{locale}/p/{slug}";
                 var images = List(element["keyImages"]).OfType<JObject>().ToList();
                 found.ImageUrl = new[] { "OfferImageWide", "DieselStoreFrontWide", "Thumbnail", "OfferImageTall" }.
                     Select(type => images.FirstOrDefault(a => Text(a["type"]) == type)?["url"]).

@@ -22,7 +22,11 @@ namespace Playnite.Atrio
 
         private static readonly Regex attributeRegex = new Regex(@"(?<name>[a-zA-Z_-]+)\s*=\s*(?:""(?<value>[^""]*)""|(?<value>[^\s""\]]+))", RegexOptions.Compiled);
         private static readonly Regex spacesRegex = new Regex(@"\s+", RegexOptions.Compiled);
-        private static readonly Regex htmlTagRegex = new Regex(@"<(?:br|/p|/li|/h[1-6]|/tr|/div)\b[^>]*>|<[^>]+>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        // A tag that starts or ends a block, or a picture, keeps the words apart, as a browser does; one inside a line, like
+        // <i> or <a>, goes without a trace: «<i>Clampdown</i>, set» is «Clampdown, set».
+        private static readonly Regex htmlTagRegex = new Regex(
+            @"<(?<apart>/?(?:br|p|div|li|ul|ol|dl|dt|dd|h[1-6]|tr|td|th|table|thead|tbody|tfoot|blockquote|pre|hr|img|section|article|header|footer|figure|figcaption|iframe|video))\b[^>]*>|<[^>]+>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly HashSet<string> blocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -520,7 +524,7 @@ namespace Playnite.Atrio
         /// <summary>The HTML of another store in plain words, in one line.</summary>
         public static string HtmlToText(string html)
         {
-            var text = htmlTagRegex.Replace(html ?? string.Empty, " ");
+            var text = htmlTagRegex.Replace(html ?? string.Empty, a => a.Groups["apart"].Success ? " " : string.Empty);
             return spacesRegex.Replace(WebUtility.HtmlDecode(text), " ").Trim();
         }
     }

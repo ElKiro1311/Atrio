@@ -26,7 +26,8 @@ namespace Playnite.Tests
                  ""promotions"":{""promotionalOffers"":[],""upcomingPromotionalOffers"":[{""promotionalOffers"":[{""startDate"":""2026-11-19T16:00:00.000Z"",""endDate"":""2026-11-26T16:00:00.000Z"",""discountSetting"":{""discountPercentage"":0}}]}]}},
                 {""title"":""Ghostrunner 2"",""price"":{""totalPrice"":{""discountPrice"":3999,""originalPrice"":3999}},
                  ""promotions"":{""promotionalOffers"":[],""upcomingPromotionalOffers"":[{""promotionalOffers"":[{""startDate"":""2026-12-10T17:00:00.000Z"",""endDate"":""2027-01-07T23:59:00.000Z"",""discountSetting"":{""discountPercentage"":20}}]}]}},
-                {""title"":""Mystery Game"",""price"":{""totalPrice"":{""discountPrice"":0,""originalPrice"":0,""fmtPrice"":{""originalPrice"":""0""}}},
+                {""title"":""Mystery Game"",""productSlug"":""[]"",""catalogNs"":{""mappings"":[]},""offerMappings"":[{""pageSlug"":""[]""}],
+                 ""price"":{""totalPrice"":{""discountPrice"":0,""originalPrice"":0,""fmtPrice"":{""originalPrice"":""0""}}},
                  ""promotions"":{""promotionalOffers"":[],""upcomingPromotionalOffers"":[{""promotionalOffers"":[{""startDate"":""2026-11-26T16:00:00.000Z"",""endDate"":""2026-12-03T16:00:00.000Z"",""discountSetting"":{""discountPercentage"":0}}]}]}}
             ]}}}}";
             var games = FreeGames.Parse(json, now, "es-ES");
@@ -50,6 +51,37 @@ namespace Playnite.Tests
             // A game whose price Epic doesn't know yet says no price.
             Assert.AreEqual("Mystery Game", games[2].Title);
             Assert.IsNull(games[2].PriceText);
+            // Nor a page: Epic says «[]» until it shows which game it is, so the link goes to its free games.
+            Assert.AreEqual("https://store.epicgames.com/es-ES/free-games", games[2].Url);
+            Assert.IsNull(games[2].StoreId);
+        }
+
+        [Test]
+        public void EpicMysteryGamesSavedBeforeTest()
+        {
+            // Saved by 1.17.1 and before: «[]» as the page, and a link to a page that isn't there.
+            var first = new FreeGame { Title = "Mystery Game 1", Store = FreeGame.Epic, StoreId = "[]", Url = "https://store.epicgames.com/es-ES/p/[]", Start = now.AddDays(3), End = now.AddDays(10) };
+            FreeGames.FixEpicPage(first);
+            Assert.AreEqual("https://store.epicgames.com/es-ES/free-games", first.Url);
+            Assert.IsNull(first.StoreId);
+
+            // Lists saved before 1.12 only had Epic, without the store.
+            var second = new FreeGame { Title = "Mystery Game 2", StoreId = "[]", Url = "https://store.epicgames.com/en-US/p/[]", Start = now.AddDays(4), End = now.AddDays(11) };
+            FreeGames.FixEpicPage(second);
+            Assert.AreEqual("https://store.epicgames.com/en-US/free-games", second.Url);
+
+            // Each one is a card of its own: with «[]» for both, only the first was left.
+            Assert.AreEqual(2, FreeGames.Sort(new[] { first, second }).Count);
+
+            // A page with a name, and the games of other stores, stay as they were.
+            var knightica = new FreeGame { Title = "Knightica", Store = FreeGame.Epic, StoreId = "knightica-3be45c", Url = "https://store.epicgames.com/es-ES/p/knightica-3be45c" };
+            FreeGames.FixEpicPage(knightica);
+            Assert.AreEqual("knightica-3be45c", knightica.StoreId);
+            Assert.AreEqual("https://store.epicgames.com/es-ES/p/knightica-3be45c", knightica.Url);
+            var steam = new FreeGame { Title = "Kept Game", Store = FreeGame.Steam, StoreId = "101", Url = "https://store.steampowered.com/app/101/Kept_Game" };
+            FreeGames.FixEpicPage(steam);
+            Assert.AreEqual("101", steam.StoreId);
+            Assert.AreEqual("https://store.steampowered.com/app/101/Kept_Game", steam.Url);
         }
 
         private static string SteamItems(params string[] items)
