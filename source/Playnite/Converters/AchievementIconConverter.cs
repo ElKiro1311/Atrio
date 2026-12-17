@@ -1,5 +1,6 @@
 using Playnite.Atrio;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Windows.Data;
@@ -16,6 +17,10 @@ namespace Playnite.Converters
     {
         private const int IconSize = 96;
         private const string GrayPrefix = "gray:";
+        private const int KnownLimit = 600;
+
+        // By the whole text: its token changes when the file does.
+        private static readonly Dictionary<string, ImageSource> known = new Dictionary<string, ImageSource>();
 
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         {
@@ -23,6 +28,15 @@ namespace Playnite.Converters
             if (string.IsNullOrEmpty(source))
             {
                 return null;
+            }
+
+            var key = source;
+            lock (known)
+            {
+                if (known.TryGetValue(key, out var ready))
+                {
+                    return ready;
+                }
             }
 
             var separator = source.LastIndexOf('|');
@@ -46,19 +60,51 @@ namespace Playnite.Converters
             {
                 var image = new BitmapImage();
                 image.BeginInit();
-                image.UriSource = new Uri(source);
+                var isLocal = !source.Contains("://");
+                if (isLocal)
+                {
+                    // With an address, Windows looks up the security zone of each file, which takes longer than reading it.
+                    image.StreamSource = new MemoryStream(File.ReadAllBytes(source));
+                }
+                else
+                {
+                    image.UriSource = new Uri(source);
+                }
+
                 image.DecodePixelWidth = IconSize;
                 image.CacheOption = BitmapCacheOption.OnLoad;
                 image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
                 image.EndInit();
-                if (!gray || image.IsDownloading)
+                if (image.IsDownloading)
                 {
                     return image;
                 }
 
-                var converted = new FormatConvertedBitmap(image, PixelFormats.Gray8, null, 0);
-                converted.Freeze();
-                return converted;
+                ImageSource result = image;
+                if (gray)
+                {
+                    result = new FormatConvertedBitmap(image, PixelFormats.Gray8, null, 0);
+                }
+
+                if (result.CanFreeze)
+                {
+                    result.Freeze();
+                }
+
+                if (isLocal && result.IsFrozen)
+                {
+                    lock (known)
+                    {
+                        if (known.Count >= KnownLimit)
+                        {
+                            known.Clear();
+                        }
+
+                        known[key] = result;
+                    }
+                }
+
+                return result;
             }
             catch (Exception e) when (e is IOException || e is UriFormatException || e is NotSupportedException || e is UnauthorizedAccessException)
             {

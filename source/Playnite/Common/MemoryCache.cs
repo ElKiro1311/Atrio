@@ -99,20 +99,19 @@ namespace Playnite.Common
                 return false;
             }
 
-            Interlocked.Add(ref currentSize, size);
-            if (currentSize > memorySizeLimit)
+            // Two views can load the same picture at the same time: only the one that gets in takes up room. Counting both
+            // left the cache full of nothing after some days, and from then on every picture was read from the disk again.
+            if (!cache.TryAdd(id, metadata == null ? new CacheItem(item, size) : new CacheItem(item, size, metadata)))
+            {
+                return false;
+            }
+
+            if (Interlocked.Add(ref currentSize, size) > memorySizeLimit)
             {
                 ReleaseOldestItems();
             }
 
-            if (metadata == null)
-            {
-                return cache.TryAdd(id, new CacheItem(item, size));
-            }
-            else
-            {
-                return cache.TryAdd(id, new CacheItem(item, size, metadata));
-            }
+            return true;
         }
 
         public bool TryRemove(string id, out CacheItem item)

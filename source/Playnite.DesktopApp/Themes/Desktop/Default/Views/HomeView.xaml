@@ -154,7 +154,7 @@
                                     Content="{DynamicResource LOCAtrioConnectStores}" Command="{Binding OpenStoresCommand}" />
                         </StackPanel>
 
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False"
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False" PageWheel.Glide="True"
                                       Visibility="{Binding IsEmpty, Converter={StaticResource InvertedBooleanToVisibilityConverter}}">
                             <StackPanel Margin="{DynamicResource AtrioHomeMargin}">
                                 <!-- Games that cost money and are free now, as the stores say it: Atrio opens their page, taking them is the person's thing -->

@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Playnite.Common;
 using Playnite.SDK;
 
@@ -78,6 +79,7 @@ namespace Playnite.Atrio
         public bool SyncSaves { get; set; }
 
         /// <summary>Plugin IDs from most to least preferred. Unknown stores go last.</summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
         public List<Guid> StorePriority { get; set; } = GetDefaultStorePriority();
 
         /// <summary>Copy the user picked for a group, by group key.</summary>
@@ -117,6 +119,12 @@ namespace Playnite.Atrio
             };
         }
 
+        /// <summary>An order with stores repeated, each one where it came last.</summary>
+        public static List<Guid> LastOrder(IEnumerable<Guid> stores)
+        {
+            return stores.Reverse().Distinct().Reverse().ToList();
+        }
+
         public static AtrioSettings Load()
         {
             try
@@ -126,7 +134,9 @@ namespace Playnite.Atrio
                     var settings = Playnite.SDK.Data.Serialization.FromJsonFile<AtrioSettings>(FilePath);
                     if (settings != null)
                     {
-                        settings.StorePriority = settings.StorePriority ?? GetDefaultStorePriority();
+                        // Up to 1.17.2 each start put the order of the factory before the saved one: the last one is the person's.
+                        settings.StorePriority = settings.StorePriority == null ? GetDefaultStorePriority() :
+                            LastOrder(settings.StorePriority);
                         settings.PreferredCopies = settings.PreferredCopies ?? new Dictionary<string, Guid>();
                         settings.SplitGames = settings.SplitGames ?? new List<Guid>();
                         settings.ManualGroups = settings.ManualGroups ?? new Dictionary<Guid, string>();

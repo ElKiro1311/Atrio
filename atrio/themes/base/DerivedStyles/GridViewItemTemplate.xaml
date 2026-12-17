@@ -66,7 +66,8 @@
                             <TextBlock x:Name="HoverPlaytime" Text="{Binding PlaytimeText}" Foreground="#CCFFFFFF" FontSize="12" Visibility="Collapsed"
                                        FontFamily="{DynamicResource FontFamily}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="11,0,0,9" />
 
-                            <ItemsControl ItemsSource="{Binding StoreBadges}" Style="{DynamicResource AtrioStoreBadges}" />
+                            <StoreBadgeStrip Badges="{Binding StoreBadges}" Fill="{DynamicResource AtrioBadgeBrush}" Margin="0,0,5,5"
+                                             HorizontalAlignment="Right" VerticalAlignment="Bottom" />
 
                             <Border x:Name="Outline" CornerRadius="{DynamicResource AtrioCardRadius}" BorderThickness="2" BorderBrush="Transparent" />
                         </Grid>

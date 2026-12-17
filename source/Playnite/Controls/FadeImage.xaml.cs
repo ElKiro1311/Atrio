@@ -447,6 +447,7 @@ namespace Playnite.Controls
 
             if (AnimationEnabled)
             {
+                Playnite.Atrio.FramePacer.Current.KeepFor(TimeSpan.FromMilliseconds(650));
                 if (image == null)
                 {
                     if (currentImage == CurrentImage.None)

@@ -224,7 +224,8 @@
                             </Border>
                             <Border x:Name="Outline" CornerRadius="{DynamicResource AtrioCardRadius}"
                                     BorderThickness="2" BorderBrush="Transparent" />
-                            <ItemsControl ItemsSource="{Binding StoreBadges}" Style="{DynamicResource AtrioStoreBadges}" />
+                            <StoreBadgeStrip Badges="{Binding StoreBadges}" Fill="{DynamicResource AtrioBadgeBrush}" Margin="0,0,5,5"
+                                             HorizontalAlignment="Right" VerticalAlignment="Bottom" />
                         </Grid>
                         <TextBlock x:Name="Name" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
                                    Margin="2,8,2,0" Style="{DynamicResource BaseTextBlockStyle}" />

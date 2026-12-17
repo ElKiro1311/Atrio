@@ -23,6 +23,8 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\AtrioUpdatesTests.cs" Link="AtrioUpdatesTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\UpdateInstallerTests.cs" Link="UpdateInstallerTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\HeroLayoutTests.cs" Link="HeroLayoutTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\MemoryCacheTests.cs" Link="MemoryCacheTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\StorePriorityTests.cs" Link="StorePriorityTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\DefaultFilterPresetsTests.cs" Link="DefaultFilterPresetsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\SteamDirectInstallTests.cs" Link="SteamDirectInstallTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\DirectInstallTests.cs" Link="DirectInstallTests.cs" />

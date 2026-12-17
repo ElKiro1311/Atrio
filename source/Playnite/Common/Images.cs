@@ -92,7 +92,8 @@ namespace Playnite.Common
                 }
 
                 imageStream.Seek(0, SeekOrigin.Begin);
-                var decoder = BitmapDecoder.Create(imageStream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.Default);
+                // Only the size is wanted: without the delay the whole picture is prepared, and thrown away right after.
+                var decoder = BitmapDecoder.Create(imageStream, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                 if (decoder.Frames.HasItems())
                 {
                     return new ImageProperties

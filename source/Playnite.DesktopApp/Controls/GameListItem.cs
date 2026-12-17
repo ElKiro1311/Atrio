@@ -28,6 +28,8 @@ namespace Playnite.DesktopApp.Controls
     [TemplatePart(Name = "PART_ButtonInfo", Type = typeof(Button))]
     public class GameListItem : Control
     {
+        private static GameMenu sharedMenu;
+        private static DesktopAppViewModel sharedMenuModel;
         private readonly DesktopAppViewModel mainModel;
         private FrameworkElement PanelHost;
         private Image ImageIcon;
@@ -56,6 +58,37 @@ namespace Playnite.DesktopApp.Controls
             }
         }
 
+        /// <summary>
+        /// The menu is filled in when it opens, with the selected games, so the same one is good for every cover:
+        /// making one for each is much of what it costs to bring a new row in while scrolling.
+        /// </summary>
+        private static GameMenu GetSharedMenu(DesktopAppViewModel model)
+        {
+            if (sharedMenu == null || sharedMenuModel != model)
+            {
+                sharedMenuModel = model;
+                sharedMenu = new GameMenu(model) { ShowStartSection = true };
+                BindingTools.SetBinding(sharedMenu,
+                    Button.DataContextProperty,
+                    model,
+                    nameof(DesktopAppViewModel.SelectedGames));
+            }
+
+            return sharedMenu;
+        }
+
+        protected override void OnMouseEnter(MouseEventArgs e)
+        {
+            base.OnMouseEnter(e);
+            Playnite.Atrio.FramePacer.Current.KeepFor(TimeSpan.FromMilliseconds(200));
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            base.OnMouseLeave(e);
+            Playnite.Atrio.FramePacer.Current.KeepFor(TimeSpan.FromMilliseconds(200));
+        }
+
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
@@ -71,11 +104,7 @@ namespace Playnite.DesktopApp.Controls
                         nameof(GamesCollectionViewEntry.Game));
                     PanelHost.InputBindings.Add(mBinding);
 
-                    PanelHost.ContextMenu = new GameMenu(mainModel) { ShowStartSection = true };
-                    BindingTools.SetBinding(PanelHost.ContextMenu,
-                        Button.DataContextProperty,
-                        mainModel,
-                        nameof(DesktopAppViewModel.SelectedGames));
+                    PanelHost.ContextMenu = GetSharedMenu(mainModel);
                 }
             }
 

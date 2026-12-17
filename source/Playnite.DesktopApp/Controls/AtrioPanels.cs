@@ -1,3 +1,5 @@
+using Playnite.Behaviors;
+using Playnite.Common;
 using System;
 using System.Windows;
 using System.Windows.Controls;
@@ -88,6 +90,41 @@ namespace Playnite.DesktopApp.Controls
             element.SetValue(PassToParentProperty, value);
         }
 
+        /// <summary>For the scroll of a page: the wheel moves it as the settings say for the page of a game.</summary>
+        public static readonly DependencyProperty GlideProperty = DependencyProperty.RegisterAttached(
+            "Glide",
+            typeof(bool),
+            typeof(PageWheel),
+            new PropertyMetadata(false, OnGlideChanged));
+
+        public static bool GetGlide(DependencyObject element)
+        {
+            return (bool)element.GetValue(GlideProperty);
+        }
+
+        public static void SetGlide(DependencyObject element, bool value)
+        {
+            element.SetValue(GlideProperty, value);
+        }
+
+        private static void OnGlideChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+        {
+            var settings = DesktopApplication.Current?.AppSettings;
+            if (!(sender is ScrollViewer scroller) || settings == null || !(bool)e.NewValue)
+            {
+                return;
+            }
+
+            const string options = nameof(PlayniteSettings.DetailsViewDetailsScrollOptions);
+            BindingTools.SetBinding(scroller, ScrollViewerBehaviours.SensitivityProperty, settings,
+                $"{options}.{nameof(ScrollBehaviorOptions.Sensitivity)}");
+            BindingTools.SetBinding(scroller, ScrollViewerBehaviours.SpeedProperty, settings,
+                $"{options}.{nameof(ScrollBehaviorOptions.Speed)}", converter: new Playnite.Converters.TicksToTimeSpanConverter());
+            BindingTools.SetBinding(scroller, ScrollViewerBehaviours.SmoothScrollEnabledProperty, settings,
+                $"{options}.{nameof(ScrollBehaviorOptions.SmoothEnabled)}");
+            ScrollViewerBehaviours.SetCustomScrollEnabled(scroller, true);
+        }
+
         private static void OnPassToParentChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
         {
             if (sender is UIElement element)
@@ -109,6 +146,19 @@ namespace Playnite.DesktopApp.Controls
 
             e.Handled = true;
             var parent = VisualTreeHelper.GetParent(element) as UIElement;
+
+            // First as the page with a smooth scroll expects it.
+            var preview = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            {
+                RoutedEvent = UIElement.PreviewMouseWheelEvent,
+                Source = sender
+            };
+            parent?.RaiseEvent(preview);
+            if (preview.Handled)
+            {
+                return;
+            }
+
             parent?.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
             {
                 RoutedEvent = UIElement.MouseWheelEvent,

@@ -290,7 +290,7 @@ namespace Playnite
             }
         }
 
-        private bool smoothEnabled = false;
+        private bool smoothEnabled = true;
         public bool SmoothEnabled
         {
             get => smoothEnabled;
@@ -309,7 +309,7 @@ namespace Playnite
         public int Version
         {
             get; set;
-        } = 10;
+        } = 11;
 
         private DetailsVisibilitySettings detailsVisibility = new DetailsVisibilitySettings();
         public DetailsVisibilitySettings DetailsVisibility
@@ -2601,6 +2601,21 @@ namespace Playnite
                 }
 
                 settings.Version = 10;
+            }
+
+            if (settings.Version == 10)
+            {
+                // The smooth scroll lost most of what the wheel asked for, so it was off. Now that it works it's on, once.
+                foreach (var options in new[]
+                {
+                    settings.GridViewListScrollOptions, settings.GridViewDetailsScrollOptions, settings.DetailsViewListScrollOptions,
+                    settings.DetailsViewDetailsScrollOptions, settings.ListViewListScrollOptions
+                })
+                {
+                    options.SmoothEnabled = true;
+                }
+
+                settings.Version = 11;
             }
 
             settings.WindowPositions = LoadExternalConfig<WindowPositions>(PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath);

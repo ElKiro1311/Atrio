@@ -7,42 +7,83 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
+using System.Windows.Input;
+using Playnite.Atrio;
 
 namespace Playnite.Behaviors
 {
+    /// <summary>
+    /// Moves the content towards where the wheel asked to go. Each notch moves the target and the movement goes on
+    /// from where it is and at the speed it has, so turning the wheel without stopping is a single glide.
+    /// </summary>
     public class ScrollAnimationData
     {
         private readonly ScrollViewer scroller;
+        private readonly Func<double, bool> step;
+        private double position;
+        private double lastSet;
+        private double speed;
 
         public bool IsAnimating { get; private set; }
         public FrameworkElement ScrollOwner { get; set; }
         public double TargetOffset { get; set; }
-        public Storyboard Storyboard { get; private set; }
-        public DoubleAnimation Animation { get; private set; }
 
         public ScrollAnimationData(ScrollViewer scroller, FrameworkElement owner)
         {
             this.scroller = scroller;
             ScrollOwner = owner;
-            Animation = new DoubleAnimation();
-            Animation.Completed += Storyboard_Completed;
+            step = Step;
         }
 
-        private void Storyboard_Completed(object sender, EventArgs e)
-        {
-            IsAnimating = false;
-            TargetOffset = scroller.VerticalOffset;
-        }
-
-        public void BeginAnimation(double to, TimeSpan speed)
+        public void BeginAnimation(double to, TimeSpan time)
         {
             TargetOffset = to;
-            Animation.From = scroller.VerticalOffset;
-            Animation.To = TargetOffset;
-            Animation.Duration = new Duration(speed);
-            scroller.BeginAnimation(ScrollViewerBehaviours.VerticalOffsetProperty, Animation);
-            IsAnimating = true;
+
+            // What is left goes down exponentially: after four times this only 2 % is left.
+            speed = 4 / Math.Max(0.02, time.TotalSeconds);
+            if (!IsAnimating)
+            {
+                IsAnimating = true;
+                position = scroller.VerticalOffset;
+                lastSet = position;
+                FramePacer.Current.Add(step);
+            }
+        }
+
+        public void Stop()
+        {
+            IsAnimating = false;
+        }
+
+        private bool Step(double seconds)
+        {
+            if (!IsAnimating || !scroller.IsVisible)
+            {
+                IsAnimating = false;
+                return false;
+            }
+
+            var moved = scroller.VerticalOffset - lastSet;
+            if (Math.Abs(moved) > Math.Max(50, scroller.ViewportHeight / 2))
+            {
+                // Something else took the content to another place (another list, back to the top): it stays there.
+                IsAnimating = false;
+                return false;
+            }
+
+            // A virtualized list corrects its offset when it learns the real height of what comes in.
+            position += moved;
+            TargetOffset = Math.Max(0, Math.Min(TargetOffset + moved, scroller.ScrollableHeight));
+            position += (TargetOffset - position) * (1 - Math.Exp(-speed * seconds));
+            if (Math.Abs(TargetOffset - position) < 0.5)
+            {
+                position = TargetOffset;
+                IsAnimating = false;
+            }
+
+            lastSet = Math.Max(0, Math.Min(position, scroller.ScrollableHeight));
+            scroller.ScrollToVerticalOffset(lastSet);
+            return IsAnimating;
         }
     }
 
@@ -64,33 +105,6 @@ namespace Playnite.Behaviors
         public static ScrollAnimationData GetScrollData(FrameworkElement target)
         {
             return (ScrollAnimationData)target.GetValue(ScrollDataProperty);
-        }
-
-        // ---------------- VerticalOffset
-        // This is "internal" property only, should NOT be used in any other place.
-        // It's done this way so vertical offset can be driven by an animation.
-        public static DependencyProperty VerticalOffsetProperty = DependencyProperty.RegisterAttached(
-            "VerticalOffset",
-            typeof(double),
-            typeof(ScrollViewerBehaviours),
-            new PropertyMetadata(0.0, OnVerticalOffsetChanged));
-
-        public static void SetVerticalOffset(FrameworkElement target, double value)
-        {
-            target.SetValue(VerticalOffsetProperty, value);
-        }
-
-        public static double GetVerticalOffset(FrameworkElement target)
-        {
-            return (double)target.GetValue(VerticalOffsetProperty);
-        }
-
-        private static void OnVerticalOffsetChanged(DependencyObject target, DependencyPropertyChangedEventArgs e)
-        {
-            if (target is ScrollViewer scrollViewer)
-            {
-                scrollViewer.ScrollToVerticalOffset((double)e.NewValue);
-            }
         }
 
         // ---------------- ScrollAmount
@@ -207,15 +221,41 @@ namespace Playnite.Behaviors
             {
                 SetScrollData(scroller, new ScrollAnimationData(scroller, owner));
                 scroller.PreviewMouseWheel += PreviewMouseWheel;
+                scroller.PreviewMouseDown += PreviewMouseDown;
             }
             else
             {
                 SetScrollData(scroller, null);
                 scroller.PreviewMouseWheel -= PreviewMouseWheel;
+                scroller.PreviewMouseDown -= PreviewMouseDown;
             }
         }
 
-        private static void PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        private static void PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            // Taking the scroll bar, or choosing something, stops it.
+            GetScrollData((FrameworkElement)sender)?.Stop();
+        }
+
+        /// <summary>The wheel belongs to a list inside of this one, such as the one of an open combo box.</summary>
+        private static bool IsForInnerScroll(ScrollViewer scroller, object source)
+        {
+            var element = source as DependencyObject;
+            while (element != null && element != scroller)
+            {
+                if (element is ScrollViewer inner && inner.ComputedVerticalScrollBarVisibility == Visibility.Visible)
+                {
+                    return true;
+                }
+
+                element = (element is Visual || element is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(element) : null) ??
+                          LogicalTreeHelper.GetParent(element);
+            }
+
+            return false;
+        }
+
+        private static void PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (e.Handled)
             {
@@ -226,7 +266,7 @@ namespace Playnite.Behaviors
             var scrollData = GetScrollData(sender as FrameworkElement);
             var sensitivity = GetSensitivity(scrollData.ScrollOwner);
             var scroll = sender as ScrollViewer;
-            if (scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible)
+            if (scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible || IsForInnerScroll(scroll, e.OriginalSource))
             {
                 return;
             }

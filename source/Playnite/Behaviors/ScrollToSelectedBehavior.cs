@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using System.Windows.Documents;
 using System.Windows.Input;
 
@@ -49,11 +50,41 @@ namespace Playnite.Behaviors
 
         private static void Control_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if ((sender as Selector).SelectedItem == null)
+            var selector = (Selector)sender;
+            if (selector.SelectedItem == null)
             {
                 return;
             }
 
+            if (!selector.IsVisible)
+            {
+                // Going there makes the list build everything around it, which nobody sees: once, when it's shown.
+                selector.IsVisibleChanged -= Control_IsVisibleChanged;
+                selector.IsVisibleChanged += Control_IsVisibleChanged;
+                return;
+            }
+
+            ScrollToSelected(selector);
+        }
+
+        private static void Control_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            var selector = (Selector)sender;
+            if (!selector.IsVisible)
+            {
+                return;
+            }
+
+            selector.IsVisibleChanged -= Control_IsVisibleChanged;
+            if (selector.SelectedItem != null && GetEnabled(selector))
+            {
+                // After its first layout, when it already knows its size.
+                selector.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => ScrollToSelected(selector)));
+            }
+        }
+
+        private static void ScrollToSelected(Selector sender)
+        {
             if (sender is ListView listView)
             {
                 if (listView.SelectedItems?.Count == 1)
