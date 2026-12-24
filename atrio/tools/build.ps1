@@ -112,6 +112,10 @@ Pop-Location
 if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the themes' }
 & $python (Join-Path $root 'atrio\tools\addons.py') 'install' $temporary | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare the add-ons' }
+# What nothing reads stays out. It goes after the add-ons: it compares their libraries with the program's and their
+# translated texts with the English ones.
+& $python (Join-Path $root 'atrio\tools\prune.py') $temporary
+if ($LASTEXITCODE -ne 0) { throw 'Failed to leave out what nothing uses' }
 
 Copy-Item (Join-Path $root 'atrio\README.txt') (Join-Path $temporary 'README.txt') -Force
 Copy-Item (Join-Path $root 'atrio\LEEME.txt') (Join-Path $temporary 'LEEME.txt') -Force
