@@ -6,6 +6,8 @@ beyond 127.0.0.1, no account. Then it checks:
 
   - no .NET library of the old version is left in the root (they live in lib\\ now, and the old ones are retired),
   - every file of the new package is in place with the new content,
+  - no old loose add-on text or emulator sheet is left behind (they travel in the zips now),
+  - an add-on of the package that the user updated by itself stays whole, with its own loose texts,
   - the user's own library, settings helpers and add-on data survived, and Atrio reopened on the update.
 
 Usage: python -X utf8 atrio/tests/package/update_layout.py --old <published folder> [--new <folder under test>]
@@ -49,10 +51,40 @@ VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+))?$')
 
 problems = []
 
+# A bundled add-on whose installed version is newer than the package's stays whole.
+UPDATED_ADDON = 'GogLibrary_Builtin'
+
 
 def fail(what):
     problems.append(what)
     print('FAIL:', what)
+
+
+def addon_version(folder):
+    manifest = os.path.join(folder, 'extension.yaml')
+    if not os.path.isfile(manifest):
+        return None
+    with open(manifest, encoding='utf-8-sig', errors='replace') as f:
+        match = re.search(r'(?m)^Version:\s*[\'"]?([0-9.]+)', f.read())
+    if not match:
+        return None
+    return tuple(int(part) for part in match.group(1).split('.')) if re.fullmatch(r'[0-9.]+', match.group(1)) else None
+
+
+def newer_installed_addons(target, package):
+    """Names of the package's add-ons that the user has in a newer version in target (the updater keeps them)."""
+    kept = []
+    packaged = os.path.join(package, 'Extensions')
+    if not os.path.isdir(packaged):
+        return kept
+    for name in sorted(os.listdir(packaged)):
+        if not os.path.isdir(os.path.join(packaged, name)):
+            continue
+        installed_version = addon_version(os.path.join(target, 'Extensions', name))
+        packaged_version = addon_version(os.path.join(packaged, name))
+        if installed_version and packaged_version and installed_version > packaged_version:
+            kept.append(name)
+    return kept
 
 
 def sha256(path):
@@ -96,6 +128,20 @@ def seed_user_data():
         'Mode: Desktop\nThemeApiVersion: 2.9.0\n')
     put('Themes/Desktop/UserTheme/Views/Mine.xaml', '<mine/>')
     put('Extensions/SteamLibrary_Builtin/user-note.txt', 'mine')
+    # One of the add-ons that come with Atrio, updated by the user on their own: a newer version in its manifest and
+    # a loose text of theirs. The updater must leave its whole folder as it is, zip or no zip.
+    manifest = os.path.join(APP, 'Extensions', UPDATED_ADDON, 'extension.yaml')
+    with open(manifest, encoding='utf-8-sig') as f:
+        text = f.read()
+    text = re.sub(r'(?m)^Version:[ \t]*.*$', 'Version: 99.0', text)
+    with open(manifest, 'w', encoding='utf-8', newline='') as f:
+        f.write(text)
+    put(f'Extensions/{UPDATED_ADDON}/user-updated.txt', 'newer than the package')
+    put(f'Extensions/{UPDATED_ADDON}/Localization/user-note.xaml',
+        '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" '
+        'xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" '
+        'xmlns:sys="clr-namespace:System;assembly=mscorlib">'
+        '<sys:String x:Key="UserNote">mine</sys:String></ResourceDictionary>')
 
 
 def make_env(tmp):
@@ -246,6 +292,10 @@ def main(argv=None):
         with open(seen_path, encoding='utf-8-sig', errors='replace') as f:
             seen_before = len(f.read().splitlines())
     print(f'after the first start: {len(before)} files, user add-on saw {seen_before} start(s)')
+    kept_addons = newer_installed_addons(APP, NEW)
+    print('add-ons the user has newer (the updater keeps their whole folder):', ', '.join(kept_addons) or '(none)')
+    if UPDATED_ADDON not in kept_addons:
+        fail(f'the seeded user-updated add-on {UPDATED_ADDON} is not newer than the package')
 
     # The bench build of the new version on top of the old folder, only so the test can drive the update through
     # bench commands and point it at the local address. The libraries of lib\\ come along, or the bench programs
@@ -357,13 +407,33 @@ def main(argv=None):
         new_files = {i.filename.replace('/', '\\'): hashlib.sha256(z.read(i)).hexdigest()
                      for i in z.infolist() if not i.is_dir()}
 
+    def inside_kept(path):
+        low = path.lower()
+        return any(low.startswith(('extensions\\' + name + '\\').lower()) for name in kept_addons)
+
     retired = [f for f in old_list if f not in new_files]
     for f in retired:
+        if inside_kept(f):
+            continue
         if f in after:
             fail(f'should have gone: {f}')
     for f, digest in new_files.items():
+        if inside_kept(f):
+            continue
         if after.get(f) != digest:
             fail(f'not the new one: {f}')
+    # The add-on the user updated is whole and byte for byte as it was: nothing retired from it, nothing new inside.
+    for name in kept_addons:
+        prefix = 'Extensions\\' + name + '\\'
+        before_kept = {f: digest for f, digest in before.items() if f.lower().startswith(prefix.lower())}
+        after_kept = {f: digest for f, digest in after.items() if f.lower().startswith(prefix.lower())}
+        if set(before_kept) != set(after_kept):
+            fail(f'user-updated add-on {name} gained or lost files: '
+                 f'gained {sorted(set(after_kept) - set(before_kept))[:5]}, '
+                 f'lost {sorted(set(before_kept) - set(after_kept))[:5]}')
+        for f, digest in before_kept.items():
+            if after_kept.get(f) != digest:
+                fail(f'user-updated add-on file changed: {f}')
 
     # The point of the layout: no old .NET library stays in the root, and its lib\\ copy is the new one.
     lib_names = {name.lower() for name in os.listdir(os.path.join(NEW, 'lib'))}

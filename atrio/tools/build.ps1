@@ -116,6 +116,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare the add-ons' }
 # translated texts with the English ones.
 & $python (Join-Path $root 'atrio\tools\prune.py') $temporary
 if ($LASTEXITCODE -ne 0) { throw 'Failed to leave out what nothing uses' }
+# The add-on texts and the emulator sheets go into two zips in Resources\ (after prune.py, which compares the texts
+# with the English ones). The loose copies of add-ons that read their own files stay out of the zips.
+& $python (Join-Path $root 'atrio\tools\pack_texts.py') $temporary
+if ($LASTEXITCODE -ne 0) { throw 'Failed to pack the add-on texts and the emulator sheets' }
 # The .NET libraries go to lib\ (the three .config files probe there); the root keeps the programs, Playnite.dll,
 # Playnite.SDK.dll, CefSharp and the native libraries. After prune.py, which compares the add-ons with the root.
 & $python (Join-Path $root 'atrio\tools\to_lib.py') $temporary
@@ -152,6 +156,11 @@ $list = Join-Path $temporary 'atrio-archivos.txt'
 $start = (Resolve-Path $temporary).Path.TrimEnd('\').Length + 1
 Get-ChildItem $temporary -Recurse -File | ForEach-Object { $_.FullName.Substring($start) } | Set-Content $list -Encoding UTF8
 Add-Content $list 'atrio-archivos.txt' -Encoding UTF8
+
+# The folder that has just been made is checked before it is copied out: the files of the program, what nothing should
+# use, the two resource zips and the <probing> of the libraries. A bench build carries the third-party test add-on too.
+& $python (Join-Path $root 'atrio\tests\package\check_package.py') $temporary
+if ($LASTEXITCODE -ne 0) { throw 'The package check failed' }
 
 # It copies only the program: library, ExtensionsData and the user's configuration are not here.
 Copy-Item (Join-Path $temporary '*') $Output -Recurse -Force

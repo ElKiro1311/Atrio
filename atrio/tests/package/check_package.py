@@ -7,6 +7,7 @@ be there is missing.
 --against also shows the figures of both side by side and fails if a file of the earlier one is gone for no rule.
 --selftest tries the check and the rules of atrio/tools/prune.py on a made-up folder, without building Atrio.
 """
+import hashlib
 import json
 import os
 import re
@@ -15,11 +16,13 @@ import struct
 import sys
 import tempfile
 import xml.etree.ElementTree
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'atrio', 'tools'))
 import assemblies  # noqa: E402
+import pack_texts  # noqa: E402
 import prune  # noqa: E402
 import to_lib  # noqa: E402
 
@@ -42,7 +45,7 @@ PROGRAM_FILES = [
     'Safe Mode.bat',
     'license.txt', 'contributors.txt', 'LICENSE.md', 'README.txt', 'LEEME.txt', 'addon-licenses.txt',
     'Licenses/Microsoft.Web.WebView2.txt', 'Localization/locstatus.json', 'Localization/es_ES.xaml',
-    'Emulation/Platforms.yaml', 'Emulation/Regions.yaml', 'Themes/Desktop/Default/theme.yaml',
+    'Resources/ExtensionTexts.zip', 'Resources/EmulatorSheets.zip', 'Themes/Desktop/Default/theme.yaml',
     'Themes/Desktop/Default/Images/applogo_full.png', 'Themes/Fullscreen/Default/theme.yaml',
     'Themes/Fullscreen/Default/Images/applogo_full.png']
 
@@ -60,7 +63,7 @@ LIB_FILES = ['lib/' + name for name in [
     'PhotoSauce.MagicScaler.dll', 'Polly.dll', 'Prism.dll', 'Prism.Wpf.dll', 'protobuf-net.dll',
     'SharpCompress.dll', 'SQLNado.dll', 'System.Buffers.dll', 'System.IO.Abstractions.dll',
     'System.Memory.dll', 'System.Numerics.Vectors.dll', 'System.Runtime.CompilerServices.Unsafe.dll',
-    'System.Runtime.InteropServices.RuntimeInformation.dll', 'System.ValueTuple.dll',
+    'System.ValueTuple.dll',
     'System.Windows.Interactivity.dll', 'VirtualizingWrapPanel.dll', 'YamlDotNet.dll']]
 
 LIB_NAMES = {name.rsplit('/', 1)[-1].lower() for name in LIB_FILES}
@@ -84,6 +87,103 @@ def files_of(folder):
             path = os.path.join(current, name)
             found[os.path.relpath(path, folder).replace(os.sep, '/')] = os.path.getsize(path)
     return found
+
+
+def read_file(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def archive_contents(path):
+    """(manifest sha256 by entry, bytes by entry) of a resource zip, or raises ValueError."""
+    with zipfile.ZipFile(path) as archive:
+        try:
+            comment = json.loads(archive.comment.decode('utf-8'))
+            manifest = comment['files']
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f'no manifest in the zip comment ({e})')
+        contents = {}
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            contents[info.filename.replace('\\', '/')] = archive.read(info)
+    return manifest, contents
+
+
+def archive_problems(folder):
+    """What is wrong with the two resource zips: missing entries, changed bytes or loose copies left behind."""
+    problems = []
+    for relative, expected_prefix in (('Resources/ExtensionTexts.zip', 'Extensions/'),
+                                      ('Resources/EmulatorSheets.zip', 'Emulation/')):
+        path = os.path.join(folder, *relative.split('/'))
+        if not os.path.isfile(path):
+            continue
+        try:
+            manifest, contents = archive_contents(path)
+        except (zipfile.BadZipFile, ValueError, OSError) as e:
+            problems.append(f'bad resource archive: {relative} ({e})')
+            continue
+        for name in sorted(set(manifest) - set(contents)):
+            problems.append(f'missing from {relative}: {name}')
+        for name in sorted(set(contents) - set(manifest)):
+            problems.append(f'not in the manifest of {relative}: {name}')
+        for name in sorted(set(manifest) & set(contents)):
+            if hashlib.sha256(contents[name]).hexdigest() != manifest[name]:
+                problems.append(f'changed in {relative}: {name}')
+            if not name.replace('\\', '/').startswith(expected_prefix):
+                problems.append(f'unexpected entry in {relative}: {name}')
+            loose = os.path.join(folder, *name.replace('\\', '/').split('/'))
+            if os.path.isfile(loose):
+                problems.append(f'loose copy of a packed file: {name}')
+    return problems
+
+
+def earlier_texts(against):
+    """The add-on texts and emulator sheets of an earlier package."""
+    found = []
+    for path in files_of(against):
+        if re.match(r'^Extensions/[^/]+/(Localization|SteamShared)/', path):
+            found.append(path)
+        elif path.startswith('Emulation/') and path.lower().endswith('.yaml'):
+            found.append(path)
+    return sorted(found)
+
+
+def texts_preserved(folder, against):
+    """Every text of the earlier package is still there, byte for byte: loose (with the same bytes) or in a zip.
+    Emulator sheets compare without their line endings: a build on Windows and one on the integration server write
+    the same YAML with different ones."""
+    problems = []
+    loose = {p.lower(): p for p in files_of(folder)}
+    packed = {}
+    for relative in ('Resources/ExtensionTexts.zip', 'Resources/EmulatorSheets.zip'):
+        path = os.path.join(folder, *relative.split('/'))
+        if os.path.isfile(path):
+            try:
+                _, contents = archive_contents(path)
+            except (zipfile.BadZipFile, ValueError, OSError):
+                continue
+            for name, data in contents.items():
+                normalized = hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+                packed[name.replace('\\', '/').lower()] = (hashlib.sha256(data).hexdigest(), normalized)
+    for old in earlier_texts(against):
+        old_bytes = read_file(os.path.join(against, *old.split('/')))
+        digest = hashlib.sha256(old_bytes).hexdigest()
+        normalized = hashlib.sha256(old_bytes.replace(b'\r\n', b'\n')).hexdigest()
+        low = old.lower()
+        is_sheet = old.startswith('Emulation/')
+        if low in loose:
+            new_bytes = read_file(os.path.join(folder, *loose[low].split('/')))
+            new_normalized = hashlib.sha256(new_bytes.replace(b'\r\n', b'\n')).hexdigest()
+            if hashlib.sha256(new_bytes).hexdigest() != digest and not (is_sheet and new_normalized == normalized):
+                problems.append(f'text from the earlier package changed loose: {old}')
+        elif low in packed and (packed[low][0] == digest or (is_sheet and packed[low][1] == normalized)):
+            continue
+        elif low in packed:
+            problems.append(f'text from the earlier package changed in the zip: {old}')
+        else:
+            problems.append(f'text from the earlier package is gone: {old}')
+    return problems
 
 
 def kind(path):
@@ -189,6 +289,7 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
     for path in CHROMIUM_FILES + PROGRAM_FILES + LIB_FILES:
         need(path)
 
+    problems += archive_problems(folder)
     problems += probing_problems(folder)
 
     # A .NET library in the root is in the wrong place: the .config files probe lib\ instead. Playnite.dll,
@@ -253,6 +354,15 @@ def unexplained(folder, against):
     allowed = {os.path.relpath(p, against).replace(os.sep, '/').lower() for p, _ in prune.plan(against)}
     # A library that moved from the root to lib\ is explained by being there.
     allowed |= {p.lower() for p in files_of(against) if '/' not in p and 'lib/' + p.lower() in now}
+    # A text or sheet that is now inside one of the resource zips is explained by the zip.
+    for relative in ('Resources/ExtensionTexts.zip', 'Resources/EmulatorSheets.zip'):
+        path = os.path.join(folder, *relative.split('/'))
+        if os.path.isfile(path):
+            try:
+                _, contents = archive_contents(path)
+            except (zipfile.BadZipFile, ValueError, OSError):
+                continue
+            allowed |= {name.replace(os.sep, '/').lower() for name in contents}
     return [f'gone for no rule: {p}' for p in sorted(files_of(against)) if p.lower() not in now | allowed]
 
 
@@ -342,7 +452,7 @@ def write_list(folder):
     write(folder, 'atrio-archivos.txt', '\ufeff' + '\r\n'.join(p.replace('/', '\\') for p in listed) + '\r\n')
 
 
-FAKE_ADDONS = [{'id': i, 'name': i} for i in ('Store', 'PlayniteAchievements', 'playnite-indiegala-plugin', 'Quiet')]
+FAKE_ADDONS = [{'id': i, 'name': i} for i in ('Store', 'PlayniteAchievements', 'playnite-indiegala-plugin', 'Quiet', 'Packed')]
 SHARED = fake_dll(extra=b'shared', name='Shared')
 OWN = 'cc7b13ffcd2ddd52'
 # Like netstandard in Viveport: the add-on's copy of this one goes, and what it asks for is its own, in another version.
@@ -424,6 +534,19 @@ def make_right_package(folder):
     # With other capitals, which Windows loads all the same.
     write(folder, 'Extensions/Quiet/Localization/en_us.xaml', texts())
     write(folder, 'Extensions/Quiet/Localization/es_es.xaml', texts(Only='Solo'))
+    packed = 'Extensions/Packed/'
+    write(folder, packed + 'extension.yaml', 'Id: Packed\nModule: Module.dll\nIcon: icon.png\n')
+    write(folder, packed + 'icon.png', 'png')
+    write(folder, packed + 'Module.dll', fake_dll())
+    pack_texts.write_archive(os.path.join(folder, 'Resources', 'ExtensionTexts.zip'), {
+        'Extensions/Packed/Localization/en_US.xaml': texts(Hello='Hello').encode('utf-8'),
+        'Extensions/Packed/Localization/es_ES.xaml': texts(Hello='Hola').encode('utf-8'),
+    })
+    pack_texts.write_archive(os.path.join(folder, 'Resources', 'EmulatorSheets.zip'), {
+        'Emulation/Platforms.yaml': b'- id: test\n  name: Test\n',
+        'Emulation/Regions.yaml': b'- id: tst\n  name: Test\n',
+        'Emulation/Emulators/Fake/emulator.yaml': b'Id: Fake\nName: Fake\n',
+    })
     write_list(folder)
 
 
@@ -501,6 +624,44 @@ def selftest():
         expect(set(files_of(folder)) == set(right), 'the rules leave the right package')
         expect(not os.path.exists(os.path.join(folder, 'runtimes')), 'the folders left empty go away')
         expect(not problems(), f'and it passes again: {problems()}')
+
+        # The zip manifest: a missing entry, changed bytes or a loose copy left behind fail the check.
+        texts_zip = os.path.join(folder, 'Resources', 'ExtensionTexts.zip')
+
+        def rewrite_texts_zip(drop=None, change=None):
+            with zipfile.ZipFile(texts_zip) as archive:
+                comment = archive.comment
+                entries = {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()}
+            if drop:
+                entries.pop(drop)
+            if change:
+                entries[change] = entries[change] + b'x'
+            with zipfile.ZipFile(texts_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for name in sorted(entries):
+                    archive.writestr(name, entries[name])
+                archive.comment = comment
+
+        old_texts_zip = read_file(texts_zip)
+        rewrite_texts_zip(drop='Extensions/Packed/Localization/es_ES.xaml')
+        found = problems()
+        expect(any(p == 'missing from Resources/ExtensionTexts.zip: Extensions/Packed/Localization/es_ES.xaml' for p in found),
+               f'a text taken out of the zip fails: {found}')
+        with open(texts_zip, 'wb') as f:
+            f.write(old_texts_zip)
+        rewrite_texts_zip(change='Extensions/Packed/Localization/en_US.xaml')
+        found = problems()
+        expect(any(p == 'changed in Resources/ExtensionTexts.zip: Extensions/Packed/Localization/en_US.xaml' for p in found),
+               f'changed bytes in the zip fail: {found}')
+        with open(texts_zip, 'wb') as f:
+            f.write(old_texts_zip)
+        write(folder, 'Extensions/Packed/Localization/en_US.xaml', texts(Hello='Hello'))
+        found = problems()
+        expect('loose copy of a packed file: Extensions/Packed/Localization/en_US.xaml' in found,
+               f'a loose copy of a packed text fails: {found}')
+        os.remove(os.path.join(folder, 'Extensions', 'Packed', 'Localization', 'en_US.xaml'))
+        os.rmdir(os.path.join(folder, 'Extensions', 'Packed', 'Localization'))
+        write_list(folder)
+        expect(not problems(), f'and it passes with the zips right: {problems()}')
 
         # A library another file of the add-on loads by its file name stays, even if Windows carries it.
         store = 'Extensions/Store/'
@@ -605,6 +766,7 @@ def main(arguments):
     problems = check(folder, known_addons())
     if options.get('against'):
         problems += unexplained(folder, options['against'])
+        problems += texts_preserved(folder, options['against'])
     for problem in problems:
         print(problem)
     print(f'FAILED: {len(problems)} problems' if problems else 'RIGHT')

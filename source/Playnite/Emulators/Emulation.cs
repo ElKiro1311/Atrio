@@ -14,9 +14,34 @@ namespace Playnite.Emulators
     public class Emulation : IEmulationAPI
     {
         private static readonly ILogger logger = LogManager.GetLogger();
-        private static string platformsFile => Path.Combine(PlaynitePaths.ProgramPath, "Emulation", "Platforms.yaml");
-        private static string regionsFile => Path.Combine(PlaynitePaths.ProgramPath, "Emulation", "Regions.yaml");
         private static string emulatorDefDir => Path.Combine(PlaynitePaths.ProgramPath, "Emulation", "Emulators");
+
+        internal static T ReadYamlFileOrArchive<T>(string programPath, string relativePath) where T : class
+        {
+            var loosePath = Path.Combine(programPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(loosePath))
+            {
+                return Serialization.FromYamlFile<T>(loosePath);
+            }
+
+            var archivePath = ArchivedFiles.ArchivePath(programPath, ArchivedFiles.EmulatorSheetsFileName);
+            if (ArchivedFiles.TryReadText(archivePath, relativePath, out var yaml))
+            {
+                return Serialization.FromYaml<T>(yaml);
+            }
+
+            return null;
+        }
+
+        internal static List<EmulatedPlatform> ReadPlatforms(string programPath)
+        {
+            return ReadYamlFileOrArchive<List<EmulatedPlatform>>(programPath, "Emulation/Platforms.yaml");
+        }
+
+        internal static List<EmulatedRegion> ReadRegions(string programPath)
+        {
+            return ReadYamlFileOrArchive<List<EmulatedRegion>>(programPath, "Emulation/Regions.yaml");
+        }
 
         public const string StartupScriptFileName = "startGame.ps1";
         public const string GameImportScriptFileName = "importGames.ps1";
@@ -54,22 +79,19 @@ namespace Playnite.Emulators
                     return platforms;
                 }
 
-                if (File.Exists(platformsFile))
+                try
                 {
-                    try
+                    platforms = ReadPlatforms(PlaynitePaths.ProgramPath);
+                    if (platforms == null)
                     {
-                        platforms = Serialization.FromYamlFile<List<EmulatedPlatform>>(platformsFile);
-                    }
-                    catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                    {
+                        logger.Error("Emulation platforms file not found!");
                         platforms = new List<EmulatedPlatform>();
-                        logger.Error(e, $"Failed to emulated platforms list.");
                     }
                 }
-                else
+                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                 {
-                    logger.Error("Emulation platforms file not found!");
                     platforms = new List<EmulatedPlatform>();
+                    logger.Error(e, $"Failed to emulated platforms list.");
                 }
 
                 return platforms.AsReadOnly();
@@ -96,22 +118,19 @@ namespace Playnite.Emulators
                     return regions;
                 }
 
-                if (File.Exists(regionsFile))
+                try
                 {
-                    try
+                    regions = ReadRegions(PlaynitePaths.ProgramPath);
+                    if (regions == null)
                     {
-                        regions = Serialization.FromYamlFile<List<EmulatedRegion>>(regionsFile);
-                    }
-                    catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                    {
+                        logger.Error("Emulation regions file not found!");
                         regions = new List<EmulatedRegion>();
-                        logger.Error(e, $"Failed to emulated regions list.");
                     }
                 }
-                else
+                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                 {
-                    logger.Error("Emulation regions file not found!");
                     regions = new List<EmulatedRegion>();
+                    logger.Error(e, $"Failed to emulated regions list.");
                 }
 
                 return regions.AsReadOnly();
@@ -139,25 +158,71 @@ namespace Playnite.Emulators
                 }
 
                 definitions = new List<EmulatorDefinition>();
-                if (!Directory.Exists(emulatorDefDir))
-                {
-                    return definitions;
-                }
-
+                var archivePath = ArchivedFiles.ArchivePath(PlaynitePaths.ProgramPath, ArchivedFiles.EmulatorSheetsFileName);
+                var entryPrefix = "Emulation/Emulators/";
                 try
                 {
-                    foreach (var dir in Directory.GetDirectories(emulatorDefDir))
+                    // A loose emulator.yaml (the user's own emulator or a sheet they changed) wins over the zip.
+                    var manifests = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (Directory.Exists(emulatorDefDir))
                     {
-                        var manifest = Path.Combine(dir, "emulator.yaml");
+                        foreach (var dir in Directory.GetDirectories(emulatorDefDir))
+                        {
+                            var name = Path.GetFileName(dir);
+                            var manifest = Path.Combine(dir, "emulator.yaml");
+                            manifests[name] = File.Exists(manifest) ? manifest : null;
+                        }
+                    }
+
+                    foreach (var entry in ArchivedFiles.EntryNames(archivePath))
+                    {
+                        var normal = entry.Replace('\\', '/');
+                        if (!normal.StartsWith(entryPrefix, StringComparison.OrdinalIgnoreCase) ||
+                            !normal.EndsWith("/emulator.yaml", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var rest = normal.Substring(entryPrefix.Length);
+                        var slash = rest.IndexOf('/');
+                        if (slash > 0 && rest.Length == slash + "/emulator.yaml".Length)
+                        {
+                            var name = rest.Substring(0, slash);
+                            if (!manifests.ContainsKey(name))
+                            {
+                                manifests[name] = null;
+                            }
+                        }
+                    }
+
+                    foreach (var pair in manifests)
+                    {
+                        var name = pair.Key;
+                        var manifest = pair.Value;
+                        var entry = entryPrefix + name + "/emulator.yaml";
                         try
                         {
-                            var data = Serialization.FromYamlFile<EmulatorDefinition>(manifest);
-                            data.DirectoryName = Path.GetFileName(dir);
+                            EmulatorDefinition data;
+                            if (manifest != null)
+                            {
+                                data = Serialization.FromYamlFile<EmulatorDefinition>(manifest);
+                            }
+                            else if (ArchivedFiles.TryReadText(archivePath, entry, out var yaml))
+                            {
+                                data = Serialization.FromYaml<EmulatorDefinition>(yaml);
+                            }
+                            else
+                            {
+                                logger.Error($"Failed to load emulator definition file {Path.Combine(emulatorDefDir, name, "emulator.yaml")}");
+                                continue;
+                            }
+
+                            data.DirectoryName = name;
                             definitions.Add(data);
                         }
                         catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                         {
-                            logger.Error(e, $"Failed to load emulator definition file {manifest}");
+                            logger.Error(e, $"Failed to load emulator definition file {manifest ?? entry}");
                         }
                     }
                 }

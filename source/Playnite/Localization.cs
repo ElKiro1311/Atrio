@@ -218,60 +218,101 @@ namespace Playnite
 
         public static void LoadAddonLocalization(string addonDir)
         {
+            LoadAddonLocalization(addonDir, PlaynitePaths.ProgramPath);
+        }
+
+        internal static void LoadAddonLocalization(string addonDir, string programPath)
+        {
             var dictionaries = Application.Current.Resources.MergedDictionaries;
-            void loadString(string xamlPath)
+            var en = ReadAddonLocalization(addonDir, programPath, "en_US.xaml");
+            if (en == null)
             {
-                ResourceDictionary res = null;
-                try
+                return;
+            }
+
+            ApplyBranding(en);
+            dictionaries.Add(en);
+            if (CurrentLanguage != "english" && CurrentLanguage != "en_US")
+            {
+                var lang = ReadAddonLocalization(addonDir, programPath, $"{CurrentLanguage}.xaml");
+                if (lang != null)
                 {
-                    res = Xaml.FromFile<ResourceDictionary>(xamlPath);
-                    res.Source = new Uri(xamlPath, UriKind.Absolute);
-                    foreach (var key in res.Keys)
+                    ApplyBranding(lang);
+                    dictionaries.Add(lang);
+                }
+            }
+        }
+
+        /// <summary>
+        /// One text file of an add-on: the loose one in its Localization folder if it is there (the user may have
+        /// updated the add-on), or else the one inside Resources\ExtensionTexts.zip. Null when there is neither or
+        /// it can't be parsed.
+        /// </summary>
+        internal static ResourceDictionary ReadAddonLocalization(string addonDir, string programPath, string fileName)
+        {
+            var localDir = Path.Combine(addonDir, PlaynitePaths.LocalizationsDirName);
+            var loosePath = Path.Combine(localDir, fileName);
+            ResourceDictionary res = null;
+            try
+            {
+                if (File.Exists(loosePath))
+                {
+                    res = Xaml.FromFile<ResourceDictionary>(loosePath);
+                    res.Source = new Uri(loosePath, UriKind.Absolute);
+                }
+                else
+                {
+                    var entry = AddonArchiveEntry(addonDir, programPath, fileName);
+                    var archivePath = ArchivedFiles.ArchivePath(programPath, ArchivedFiles.ExtensionTextsFileName);
+                    if (entry == null || !ArchivedFiles.TryReadText(archivePath, entry, out var text))
                     {
-                        if (res[key] is string locString)
-                        {
-                            if (locString.IsNullOrEmpty())
-                            {
-                                res.Remove(key);
-                            }
-                        }
-                        else
+                        return null;
+                    }
+
+                    res = Xaml.FromString<ResourceDictionary>(text);
+                }
+
+                foreach (var key in res.Keys.Cast<object>().ToList())
+                {
+                    if (res[key] is string locString)
+                    {
+                        if (locString.IsNullOrEmpty())
                         {
                             res.Remove(key);
                         }
                     }
+                    else
+                    {
+                        res.Remove(key);
+                    }
                 }
-                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                {
-                    logger.Error(e, $"Failed to parse localization file {xamlPath}");
-                    return;
-                }
 
-                ApplyBranding(res);
-                dictionaries.Add(res);
+                return res;
             }
-
-            var localDir = Path.Combine(addonDir, PlaynitePaths.LocalizationsDirName);
-            if (!Directory.Exists(localDir))
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
             {
-                return;
+                logger.Error(e, $"Failed to parse localization file {(File.Exists(loosePath) ? loosePath : fileName)}");
+                return null;
+            }
+        }
+
+        private static string AddonArchiveEntry(string addonDir, string programPath, string fileName)
+        {
+            var extensions = Path.GetFullPath(Path.Combine(programPath, PlaynitePaths.ExtensionsDirName)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var dir = Path.GetFullPath(addonDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var root = extensions + Path.DirectorySeparatorChar;
+            if (!dir.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
             }
 
-            var enXaml = Path.Combine(localDir, "en_US.xaml");
-            if (!File.Exists(enXaml))
+            var relative = dir.Substring(root.Length).Replace('\\', '/').Trim('/');
+            if (relative.Length == 0)
             {
-                return;
+                return null;
             }
 
-            loadString(enXaml);
-            if (CurrentLanguage != "english" && CurrentLanguage != "en_US")
-            {
-                var langXaml = Path.Combine(localDir, $"{CurrentLanguage}.xaml");
-                if (File.Exists(langXaml))
-                {
-                    loadString(langXaml);
-                }
-            }
+            return $"Extensions/{relative}/Localization/{fileName}";
         }
     }
 }
