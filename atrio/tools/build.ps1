@@ -116,6 +116,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare the add-ons' }
 # translated texts with the English ones.
 & $python (Join-Path $root 'atrio\tools\prune.py') $temporary
 if ($LASTEXITCODE -ne 0) { throw 'Failed to leave out what nothing uses' }
+# The .NET libraries go to lib\ (the three .config files probe there); the root keeps the programs, Playnite.dll,
+# Playnite.SDK.dll, CefSharp and the native libraries. After prune.py, which compares the add-ons with the root.
+& $python (Join-Path $root 'atrio\tools\to_lib.py') $temporary
+if ($LASTEXITCODE -ne 0) { throw 'Failed to move the libraries to lib' }
 
 Copy-Item (Join-Path $root 'atrio\README.txt') (Join-Path $temporary 'README.txt') -Force
 Copy-Item (Join-Path $root 'atrio\LEEME.txt') (Join-Path $temporary 'LEEME.txt') -Force

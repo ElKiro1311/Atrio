@@ -383,7 +383,8 @@ namespace Playnite.Atrio
                     WaitingText = ResourceProvider.GetString("LOCAtrioUpdaterWaiting"),
                     InstallingText = ResourceProvider.GetString("LOCAtrioUpdaterInstalling"),
                     FailedText = ResourceProvider.GetString("LOCAtrioUpdaterFailed"),
-                    StillOpenText = ResourceProvider.GetString("LOCAtrioUpdaterStillOpen")
+                    StillOpenText = ResourceProvider.GetString("LOCAtrioUpdaterStillOpen"),
+                    FrameworkText = ResourceProvider.GetString("LOCAtrioUpdaterFramework")
                 }.Save(path);
             }
 

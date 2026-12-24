@@ -62,15 +62,29 @@ namespace Atrio.Updater
             return exitCode;
         }
 
+        private const string DefaultFrameworkText =
+            "This update needs .NET Framework 4.7.2 or newer, which this Windows does not have, so nothing was changed. " +
+            "Atrio will open the version you already have.";
+
         private static int Run(UpdatePlan plan, Action<string> showStatus)
         {
             var exitCode = 0;
             try
             {
-                WaitForAtrio(plan);
-                showStatus(string.Format(plan.InstallingText, plan.Version));
-                new UpdateInstaller(plan.Target, plan.Package, plan.Backup).Install();
-                File.WriteAllText(plan.Marker, plan.Version);
+                if (!FrameworkCheck.HasMinimumFramework())
+                {
+                    exitCode = 1;
+                    MessageBox.Show(
+                        string.IsNullOrWhiteSpace(plan.FrameworkText) ? DefaultFrameworkText : plan.FrameworkText,
+                        "Atrio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                else
+                {
+                    WaitForAtrio(plan);
+                    showStatus(string.Format(plan.InstallingText, plan.Version));
+                    new UpdateInstaller(plan.Target, plan.Package, plan.Backup).Install();
+                    File.WriteAllText(plan.Marker, plan.Version);
+                }
             }
             catch (Exception e)
             {

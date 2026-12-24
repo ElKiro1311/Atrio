@@ -4,7 +4,7 @@
     <AssemblyTitle>Atrio (pantalla completa)</AssemblyTitle>
     <Product>Atrio</Product>
     <Copyright>© Josef Nemec y colaboradores de Atrio</Copyright>
-    <TargetFramework>net462</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Themes\Fullscreen\Default\Images\applogo.ico</ApplicationIcon>
@@ -20,6 +20,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Playnite.FullscreenApp.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.ValueTuple" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PlayniteSDK\Playnite.SDK.csproj" />

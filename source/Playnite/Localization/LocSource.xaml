@@ -1588,6 +1588,7 @@ Open new issue on Playnite's GitHub page with a request to fix corruption in you
 
 {0}</sys:String>
     <sys:String x:Key="LOCAtrioUpdaterStillOpen">Atrio is still open. Close it and try again.</sys:String>
+    <sys:String x:Key="LOCAtrioUpdaterFramework">This update needs .NET Framework 4.7.2 or newer, which this Windows does not have, so nothing was changed. Atrio will open the version you already have.</sys:String>
     <sys:String x:Key="LOCAtrioNoNotifications">You have no notifications</sys:String>
     <sys:String x:Key="LOCAtrioOpenMark">- Running</sys:String>
     <sys:String x:Key="LOCAtrioStopGame">Stop</sys:String>

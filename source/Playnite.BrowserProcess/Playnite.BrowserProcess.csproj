@@ -5,7 +5,7 @@
     <AssemblyName>Playnite.BrowserProcess</AssemblyName>
     <AssemblyTitle>Atrio</AssemblyTitle>
     <Product>Atrio</Product>
-    <TargetFramework>net462</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>

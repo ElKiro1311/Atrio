@@ -1584,6 +1584,7 @@ Abre un nuevo problema en la página de GitHub de Playnite con una solicitud par
 
 {0}</sys:String>
     <sys:String x:Key="LOCAtrioUpdaterStillOpen">Atrio sigue abierto. Ciérralo y vuelve a intentarlo.</sys:String>
+    <sys:String x:Key="LOCAtrioUpdaterFramework">Esta actualización necesita .NET Framework 4.7.2 o más nuevo, y este Windows no lo tiene, así que no se ha cambiado nada. Atrio abrirá la versión que ya tenías.</sys:String>
     <sys:String x:Key="LOCFullscreenSettingsDesktopNotif">Los ajustes del modo de pantalla completa están en el menú de ajustes de ese modo.</sys:String>
     <sys:String x:Key="LOCAtrioNoNotifications">No tienes notificaciones</sys:String>
     <sys:String x:Key="LOCAtrioOpenMark">- En ejecución</sys:String>

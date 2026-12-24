@@ -484,7 +484,13 @@ namespace Playnite
                 if (magickAssemblies.TryGetValue(asmName, out var asm))
                     return asm;
 
-                var path = Path.Combine(PlaynitePaths.ProgramPath, $"{asmName}.dll");
+                // The libraries of the program live in lib\; the root is kept for a copy left there by an older version.
+                var path = Path.Combine(PlaynitePaths.ProgramPath, "lib", $"{asmName}.dll");
+                if (!File.Exists(path))
+                {
+                    path = Path.Combine(PlaynitePaths.ProgramPath, $"{asmName}.dll");
+                }
+
                 if (!File.Exists(path))
                     return null;
 

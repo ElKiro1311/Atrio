@@ -1,0 +1,8 @@
+Id: ThirdPartyTest
+Name: ThirdParty test
+Author: Test
+Version: 1.0
+Module: ThirdParty.dll
+Type: GenericPlugin
+Icon: icon.png
+

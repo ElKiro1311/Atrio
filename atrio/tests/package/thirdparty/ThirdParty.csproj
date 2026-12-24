@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>ThirdParty</AssemblyName>
+    <LangVersion>12</LangVersion>
+  </PropertyGroup>
+  <!-- $(AtrioApp) is the built Atrio folder under test: the libraries are the program's own, in its lib\ folder.
+       They are references only (Private=false): at run time the add-on must find them through the program. -->
+  <ItemGroup>
+    <Reference Include="Playnite.SDK"><HintPath>$(AtrioApp)\Playnite.SDK.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(AtrioApp)\lib\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="AngleSharp"><HintPath>$(AtrioApp)\lib\AngleSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Magick.NET.Core"><HintPath>$(AtrioApp)\lib\Magick.NET.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Magick.NET-Q8-x86"><HintPath>$(AtrioApp)\lib\Magick.NET-Q8-x86.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

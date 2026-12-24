@@ -31,6 +31,10 @@ namespace Atrio.Updater
         public string FailedText { get; set; }
         public string StillOpenText { get; set; }
 
+        /// <summary>Said when this Windows cannot run the new version and nothing was touched. Empty in plans written by
+        /// versions before this one, which is why the updater also carries the text.</summary>
+        public string FrameworkText { get; set; }
+
         public void Save(string path)
         {
             var lines = GetType().GetProperties().Select(a => $"{a.Name}={Escape(a.GetValue(this)?.ToString())}");

@@ -2,7 +2,7 @@
   <!-- Atrio's unit tests. They run against a build of Atrio: first run atrio\tools\build.ps1 and then, in this folder,
        dotnet run -c Release (with the SDK in .tools\dotnet, if there is no other one). -->
   <PropertyGroup>
-    <TargetFramework>net462</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <PlatformTarget>x86</PlatformTarget>
     <RuntimeIdentifier>win-x86</RuntimeIdentifier>
     <LangVersion>12</LangVersion>
@@ -29,6 +29,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\SteamDirectInstallTests.cs" Link="SteamDirectInstallTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\DirectInstallTests.cs" Link="DirectInstallTests.cs" />
     <Compile Include="..\..\..\source\Atrio.Updater\UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="..\..\..\source\Atrio.Updater\FrameworkCheck.cs" Link="FrameworkCheck.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\AchievementListConvertersTests.cs" Link="AchievementListConvertersTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\AchievementCardTests.cs" Link="AchievementCardTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\AchievementCardChoiceTests.cs" Link="AchievementCardChoiceTests.cs" />
@@ -63,7 +64,10 @@
     <PackageReference Include="NUnitLite" Version="3.13.2" />
     <Reference Include="Playnite"><HintPath>$(AtrioApp)\Playnite.dll</HintPath></Reference>
     <Reference Include="Playnite.SDK"><HintPath>$(AtrioApp)\Playnite.SDK.dll</HintPath></Reference>
-    <Reference Include="NLog"><HintPath>$(AtrioApp)\NLog.dll</HintPath></Reference>
-    <Reference Include="Newtonsoft.Json"><HintPath>$(AtrioApp)\Newtonsoft.Json.dll</HintPath></Reference>
+    <Reference Include="NLog"><HintPath>$(AtrioApp)\lib\NLog.dll</HintPath></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(AtrioApp)\lib\Newtonsoft.Json.dll</HintPath></Reference>
+    <!-- Playnite.dll asks for these; this test program has no lib\ probing of its own, so it references them directly. -->
+    <Reference Include="LiteDB"><HintPath>$(AtrioApp)\lib\LiteDB.dll</HintPath></Reference>
+    <Reference Include="AngleSharp"><HintPath>$(AtrioApp)\lib\AngleSharp.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

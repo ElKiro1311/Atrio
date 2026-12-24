@@ -149,6 +149,43 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void LibraryThatMovedToLibLeavesTheRootTest()
+        {
+            Write(target, UpdateInstaller.FileList, "Atrio.exe\r\nNewtonsoft.Json.dll\r\nSystem.Net.Http.dll\r\n");
+            Write(target, "Atrio.exe", "old");
+            Write(target, "Newtonsoft.Json.dll", "old");
+            Write(target, "System.Net.Http.dll", "old");
+            Write(target, @"library\games.db", "my games");
+            Write(package, "Atrio.exe", "new");
+            Write(package, @"lib\Newtonsoft.Json.dll", "new");
+
+            NewInstaller().Install();
+
+            Assert.AreEqual("new", Read(@"lib\Newtonsoft.Json.dll"));
+            Assert.IsFalse(Exists("Newtonsoft.Json.dll"));
+            Assert.IsFalse(Exists("System.Net.Http.dll"));
+            Assert.AreEqual("my games", Read(@"library\games.db"));
+        }
+
+        [Test]
+        public void FrameworkCheckComparesReleaseValuesTest()
+        {
+            Assert.IsFalse(FrameworkCheck.HasMinimum(null, FrameworkCheck.MinimumRelease472));
+            Assert.IsFalse(FrameworkCheck.HasMinimum(461807, FrameworkCheck.MinimumRelease472));
+            Assert.IsTrue(FrameworkCheck.HasMinimum(461808, FrameworkCheck.MinimumRelease472));
+            Assert.IsTrue(FrameworkCheck.HasMinimum(528040, FrameworkCheck.MinimumRelease472));
+        }
+
+        [Test]
+        public void PlanSurvivesFrameworkTextTest()
+        {
+            var path = Path.Combine(root, "plan.txt");
+            new UpdatePlan { FrameworkText = "Needs 4.7.2.\nNothing changed." }.Save(path);
+
+            Assert.AreEqual("Needs 4.7.2.\nNothing changed.", UpdatePlan.Load(path).FrameworkText);
+        }
+
+        [Test]
         public void PlanSurvivesPathsAndTextsWithAnythingInThemTest()
         {
             var path = Path.Combine(root, "plan.txt");

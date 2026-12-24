@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Copyright>Copyright © Josef Nemec 2026</Copyright>
     <Version>10.63</Version>
-    <TargetFramework>net462</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <RuntimeIdentifier>win-x86</RuntimeIdentifier>
     <Platforms>x86</Platforms>
@@ -100,6 +100,8 @@
       <HintPath>c:\Windows\Microsoft.Net\assembly\GAC_MSIL\System.Management.Automation\v4.0_3.0.0.0__31bf3856ad364e35\System.Management.Automation.dll</HintPath>
     </Reference>
     <Reference Include="Accessibility" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.ValueTuple" />
     <Reference Include="System.Management" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Web" />

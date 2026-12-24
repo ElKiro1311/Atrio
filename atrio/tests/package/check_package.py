@@ -14,12 +14,14 @@ import shutil
 import struct
 import sys
 import tempfile
+import xml.etree.ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'atrio', 'tools'))
 import assemblies  # noqa: E402
 import prune  # noqa: E402
+import to_lib  # noqa: E402
 
 CHROMIUM_FILES = [
     'CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.Core.Runtime.dll', 'CefSharp.Wpf.dll', 'CefSharp.OffScreen.dll',
@@ -28,28 +30,46 @@ CHROMIUM_FILES = [
     'v8_context_snapshot.bin', 'd3dcompiler_47.dll', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll',
     'locales/en-US.pak', 'locales/en-US_FEMININE.pak', 'locales/en-US_MASCULINE.pak', 'locales/en-US_NEUTER.pak']
 
-# The program, what it loads by name (so no reference shows it) and what hasn't been proven useless yet.
+# The program in the root, what it loads by name (so no reference shows it) and what hasn't been proven useless yet.
+# The .NET libraries are not here: they live in lib\, which the .config files of the three programs probe.
 PROGRAM_FILES = [
     'Atrio.exe', 'Atrio.exe.config', 'Atrio.Fullscreen.exe', 'Atrio.Fullscreen.exe.config', 'Atrio.Updater.exe',
     'Atrio.Updater.exe.config', 'Common.config', 'Playnite.dll', 'Playnite.SDK.dll', 'atrio-archivos.txt',
     'sqlite3.x86.dll', 'SDL2.dll', 'SDL2_mixer.dll', 'SDL3.dll', 'Magick.Native-Q8-x86.dll', 'WebView2Loader.dll',
-    'MathConverter.dll', 'Microsoft.Xaml.Behaviors.dll', 'System.Windows.Interactivity.dll', 'System.Buffers.dll',
-    'System.Memory.dll', 'System.Numerics.Vectors.dll', 'System.Runtime.CompilerServices.Unsafe.dll',
-    'System.IO.Abstractions.dll', 'Microsoft.Dynamic.dll', 'Microsoft.Scripting.dll', 'Microsoft.Scripting.Metadata.dll',
-    'Microsoft.WindowsAPICodePack.ExtendedLinguisticServices.dll', 'Microsoft.WindowsAPICodePack.Sensors.dll',
-    'Microsoft.WindowsAPICodePack.ShellExtensions.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
+    'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
     'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_threads.dll',
     'concrt140.dll', 'vccorlib140.dll', 'Resources/OptiScaler/Atrio.OptiScaler.dll', 'gamecontrollerdb.txt',
+    'Safe Mode.bat',
     'license.txt', 'contributors.txt', 'LICENSE.md', 'README.txt', 'LEEME.txt', 'addon-licenses.txt',
     'Licenses/Microsoft.Web.WebView2.txt', 'Localization/locstatus.json', 'Localization/es_ES.xaml',
     'Emulation/Platforms.yaml', 'Emulation/Regions.yaml', 'Themes/Desktop/Default/theme.yaml',
     'Themes/Desktop/Default/Images/applogo_full.png', 'Themes/Fullscreen/Default/theme.yaml',
     'Themes/Fullscreen/Default/Images/applogo_full.png']
 
+# The .NET libraries of the program, in lib\.
+LIB_FILES = ['lib/' + name for name in [
+    'AngleSharp.dll', 'CommandLine.dll', 'Crc32.NET.dll', 'DiscordRPC.dll', 'Flurl.dll',
+    'Hardcodet.Wpf.TaskbarNotification.dll', 'HtmlRenderer.dll', 'HtmlRenderer.WPF.dll', 'LiteDB.dll',
+    'Magick.NET.Core.dll', 'Magick.NET.SystemWindowsMedia.dll', 'Magick.NET-Q8-x86.dll', 'Markdig.dll',
+    'MathConverter.dll', 'Microsoft.Dynamic.dll', 'Microsoft.Practices.ServiceLocation.dll',
+    'Microsoft.Scripting.dll', 'Microsoft.Scripting.Metadata.dll', 'Microsoft.Web.WebView2.Core.dll',
+    'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.WindowsAPICodePack.dll',
+    'Microsoft.WindowsAPICodePack.ExtendedLinguisticServices.dll', 'Microsoft.WindowsAPICodePack.Sensors.dll',
+    'Microsoft.WindowsAPICodePack.Shell.dll', 'Microsoft.WindowsAPICodePack.ShellExtensions.dll',
+    'Microsoft.Xaml.Behaviors.dll', 'Nett.dll', 'Newtonsoft.Json.dll', 'NLog.dll',
+    'PhotoSauce.MagicScaler.dll', 'Polly.dll', 'Prism.dll', 'Prism.Wpf.dll', 'protobuf-net.dll',
+    'SharpCompress.dll', 'SQLNado.dll', 'System.Buffers.dll', 'System.IO.Abstractions.dll',
+    'System.Memory.dll', 'System.Numerics.Vectors.dll', 'System.Runtime.CompilerServices.Unsafe.dll',
+    'System.Runtime.InteropServices.RuntimeInformation.dll', 'System.ValueTuple.dll',
+    'System.Windows.Interactivity.dll', 'VirtualizingWrapPanel.dll', 'YamlDotNet.dll']]
+
+LIB_NAMES = {name.rsplit('/', 1)[-1].lower() for name in LIB_FILES}
+
 PROGRAM_LANGUAGES = 37
 
-# References that nothing in the package answers and nothing has to: Windows and .NET carry them.
-FRAMEWORK_KEYS = {'b77a5c561934e089', 'b03f5f7f11d50a3a', '31bf3856ad364e35', '7cec85d7bea7798e'}
+# References that nothing in the package answers and nothing has to: Windows and .NET carry them. The last key is
+# netstandard, which .NET Framework 4.7.2 and newer carry in the framework itself.
+FRAMEWORK_KEYS = {'b77a5c561934e089', 'b03f5f7f11d50a3a', '31bf3856ad364e35', '7cec85d7bea7798e', 'cc7b13ffcd2ddd51'}
 # And these, which the package has never had: a part of SharpDX that PlayniteAchievements doesn't use, and what the
 # bridge to OptiScaler Client takes from that program's own .NET.
 FROM_OUTSIDE = {'SharpDX.Direct3D9': None, 'System.Text.Json': 'Atrio.OptiScaler.dll',
@@ -79,7 +99,7 @@ def kind(path):
         return 'Themes'
     if parts[0] == 'Emulation':
         return 'Emulator sheets'
-    if len(parts) == 1 and (name.startswith('System.') or name in ('netstandard.dll', 'Microsoft.Win32.Primitives.dll')):
+    if (len(parts) == 1 or parts[0] == 'lib') and (name.startswith('System.') or name in ('netstandard.dll', 'Microsoft.Win32.Primitives.dll')):
         return 'System.*'
     if name.endswith(('.dll', '.exe', '.dat', '.bin')):
         return 'Program and libraries'
@@ -116,6 +136,43 @@ def report(folder, against=None, zip_path=None, against_zip=None):
         line('zip', [f'{os.path.getsize(z) / 1e6:.1f} MB' if z else '?' for z in zips])
 
 
+# The three programs probe lib\ for their .NET libraries. The CLR only honors <probing> inside <assemblyBinding>:
+# as a direct child of <runtime> it is silently ignored and every library in lib\ stops loading.
+PROBING_CONFIGS = ['Atrio.exe.config', 'Atrio.Fullscreen.exe.config', 'Atrio.Browser.exe.config']
+
+
+def probing_problems(folder):
+    """What is wrong with the <probing> of the three program .config files, one line each."""
+    problems = []
+    for name in PROBING_CONFIGS:
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            root = xml.etree.ElementTree.parse(path).getroot()
+        except xml.etree.ElementTree.ParseError as e:
+            problems.append(f'unreadable config: {name} ({e})')
+            continue
+        runtime = root.find('runtime')
+        # <assemblyBinding> carries the asm.v1 namespace, so its children come back namespaced: match local names.
+        def local(tag):
+            return tag.rsplit('}', 1)[-1]
+
+        children = list(runtime) if runtime is not None else []
+        if any(local(a.tag) == 'probing' for a in children):
+            problems.append(f'probing outside assemblyBinding, which the CLR ignores: {name}')
+            continue
+        probing = None
+        for binding in children:
+            if local(binding.tag) == 'assemblyBinding':
+                probing = next((a for a in binding if local(a.tag) == 'probing'), None)
+        if probing is None:
+            problems.append(f'missing probing in assemblyBinding: {name}')
+        elif probing.get('privatePath') != 'lib':
+            problems.append(f'probing privatePath is not lib: {name}')
+    return problems
+
+
 def check(folder, addons, languages=PROGRAM_LANGUAGES):
     """Everything wrong with a built folder, one line each. Empty when it is right."""
     problems = []
@@ -129,8 +186,18 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
     for path, rule in prune.plan(folder):
         problems.append(f'came back: {os.path.relpath(path, folder).replace(os.sep, "/")} ({rule})')
 
-    for path in CHROMIUM_FILES + PROGRAM_FILES:
+    for path in CHROMIUM_FILES + PROGRAM_FILES + LIB_FILES:
         need(path)
+
+    problems += probing_problems(folder)
+
+    # A .NET library in the root is in the wrong place: the .config files probe lib\ instead. Playnite.dll,
+    # Playnite.SDK.dll, CefSharp and the native libraries stay in the root (see to_lib.py).
+    for path in sorted(files):
+        if '/' in path or not path.lower().endswith('.dll') or not to_lib.belongs_in_lib(path):
+            continue
+        if path.lower() in LIB_NAMES or assemblies.read_file(os.path.join(folder, path)) is not None:
+            problems.append(f'in the root instead of lib\\: {path}')
     found = sum(1 for p in files if re.fullmatch(r'Localization/[a-zA-Z]+_[a-zA-Z]+\.xaml', p))
     if found < languages:
         problems.append(f'missing: languages of the program, {found} of {languages}')
@@ -150,7 +217,8 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
         if texts:
             need(base + 'Localization/en_US.xaml', ' (without it no language of the add-on loads)')
 
-    # Every library a .NET file asks for is next to it, in the program folder, or comes with Windows.
+    # Every library a .NET file asks for is next to it, in the program folder, in lib\ (the probing path), or
+    # comes with Windows.
     top = {p.lower() for p in files if '/' not in p}
     for path in sorted(files):
         if not path.lower().endswith(('.dll', '.exe')):
@@ -159,7 +227,7 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
         here = path[:path.rfind('/') + 1].lower()
         for name, token in assembly.references if assembly else []:
             wanted = name.lower() + '.dll'
-            if wanted in top or here + wanted in lower or name.lower() + '.exe' in top:
+            if wanted in top or here + wanted in lower or name.lower() + '.exe' in top or 'lib/' + wanted in lower:
                 continue
             if token in FRAMEWORK_KEYS or name == 'Windows' or name.startswith('Windows.'):
                 continue
@@ -183,6 +251,8 @@ def unexplained(folder, against):
     """Files of the earlier package that are gone without any rule saying so."""
     now = {p.lower() for p in files_of(folder)}
     allowed = {os.path.relpath(p, against).replace(os.sep, '/').lower() for p, _ in prune.plan(against)}
+    # A library that moved from the root to lib\ is explained by being there.
+    allowed |= {p.lower() for p in files_of(against) if '/' not in p and 'lib/' + p.lower() in now}
     return [f'gone for no rule: {p}' for p in sorted(files_of(against)) if p.lower() not in now | allowed]
 
 
@@ -262,21 +332,37 @@ def write_list(folder):
 
 FAKE_ADDONS = [{'id': i, 'name': i} for i in ('Store', 'PlayniteAchievements', 'playnite-indiegala-plugin', 'Quiet')]
 SHARED = fake_dll(extra=b'shared')
-OWN = 'cc7b13ffcd2ddd51'
+OWN = 'cc7b13ffcd2ddd52'
 # Like netstandard in Viveport: the add-on's copy of this one goes, and what it asks for is its own, in another version.
 BRIDGE = fake_dll([('Leaf', OWN)], extra=b'bridge')
 
 
+GOOD_CONFIG = ('<?xml version="1.0" encoding="utf-8"?>\n<configuration><startup>'
+               '<supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.7.2" /></startup>'
+               '<runtime><assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">'
+               '<probing privatePath="lib" /></assemblyBinding></runtime></configuration>')
+# The shape a .config had when <probing> was a direct child of <runtime>: the CLR ignores it there.
+WRONG_PROBING_CONFIG = ('<?xml version="1.0" encoding="utf-8"?>\n<configuration><runtime>'
+                        '<probing privatePath="lib" />'
+                        '<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"></assemblyBinding>'
+                        '</runtime></configuration>')
+NO_PROBING_CONFIG = ('<?xml version="1.0" encoding="utf-8"?>\n<configuration><runtime>'
+                     '<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"></assemblyBinding>'
+                     '</runtime></configuration>')
+
+
 def make_right_package(folder):
     """A package with only what has to be there, including what looks like something a rule would take."""
-    for path in CHROMIUM_FILES + PROGRAM_FILES:
+    for path in CHROMIUM_FILES + PROGRAM_FILES + LIB_FILES:
         write(folder, path, path)
+    for name in PROBING_CONFIGS:
+        write(folder, name, GOOD_CONFIG)
     for language in ('de_DE', 'fr_FR'):
         write(folder, f'Localization/{language}.xaml', texts(LanguageName=language))
-    write(folder, 'Shared.dll', SHARED)
-    write(folder, 'Other.dll', fake_dll(extra=b'one version'))
-    write(folder, 'Bridge.dll', BRIDGE)
-    write(folder, 'Leaf.dll', fake_dll(extra=b'the program\'s version'))
+    write(folder, 'lib/Shared.dll', SHARED)
+    write(folder, 'lib/Other.dll', fake_dll(extra=b'one version'))
+    write(folder, 'lib/Bridge.dll', BRIDGE)
+    write(folder, 'lib/Leaf.dll', fake_dll(extra=b'the program\'s version'))
 
     for addon in FAKE_ADDONS:
         base = f"Extensions/{addon['id']}/"
@@ -324,7 +410,7 @@ def add_leftovers(folder):
     doc = '<?xml version="1.0"?><doc><assembly><name>Shared</name></assembly><members/></doc>'
     write(folder, 'locales/es.pak', 'pak')
     write(folder, 'Shared.xml', doc)
-    write(folder, 'Shared.dll.config', '<configuration/>')
+    write(folder, 'lib/Shared.dll.config', '<configuration/>')
     write(folder, 'Microsoft.Web.WebView2.WinForms.dll', fake_dll(extra=b'forms'))
     write(folder, 'Playnite.Deps.dll', fake_dll(extra=b'no code'))
     write(folder, 'runtimes/win-x86/native/WebView2Loader.dll', 'WebView2Loader.dll')
@@ -374,7 +460,8 @@ def selftest():
         found = problems()
         for path in leftovers:
             expect(any(p.startswith(f'came back: {path} ') for p in found), f'the check sees {path} come back')
-        expect(len(found) == len(leftovers), f'the check says nothing else: {found}')
+        # Two of the leftovers are also .NET libraries in the root, which the lib\ rule says on top of the prune rule.
+        expect(len(found) == len(leftovers) + 2, f'the check says nothing else: {found}')
 
         removed = sorted(os.path.relpath(p, folder).replace(os.sep, '/') for p, _ in prune.prune(folder))
         expect(removed == leftovers, f'the rules take exactly what was added, not {set(removed) ^ set(leftovers)}')
@@ -382,6 +469,32 @@ def selftest():
         expect(set(files_of(folder)) == set(right), 'the rules leave the right package')
         expect(not os.path.exists(os.path.join(folder, 'runtimes')), 'the folders left empty go away')
         expect(not problems(), f'and it passes again: {problems()}')
+
+        # A .NET library back in the root fails the check; moving it to lib\ as to_lib.py does makes it pass.
+        write(folder, 'Extra.dll', fake_dll(extra=b'back in the root'))
+        write_list(folder)
+        expect(problems() == ['in the root instead of lib\\: Extra.dll'], f'a library in the root: {problems()}')
+        to_lib.move(folder)
+        expect(not os.path.exists(os.path.join(folder, 'Extra.dll'))
+               and os.path.isfile(os.path.join(folder, 'lib', 'Extra.dll')), 'the library moved to lib\\')
+        write_list(folder)
+        expect(not problems(), f'and it passes from lib\\: {problems()}')
+
+        # <probing> only works inside <assemblyBinding>: as a direct child of <runtime> the CLR ignores it,
+        # and without it the libraries in lib\ never load. Each bad shape fails on its own.
+        write(folder, 'Atrio.exe.config', WRONG_PROBING_CONFIG)
+        expect(problems() == ['probing outside assemblyBinding, which the CLR ignores: Atrio.exe.config'],
+               f'probing as a child of runtime fails: {problems()}')
+        write(folder, 'Atrio.Fullscreen.exe.config', NO_PROBING_CONFIG)
+        expect(problems() == ['probing outside assemblyBinding, which the CLR ignores: Atrio.exe.config',
+                              'missing probing in assemblyBinding: Atrio.Fullscreen.exe.config'],
+               f'missing probing fails too: {problems()}')
+        write(folder, 'Atrio.Browser.exe.config', GOOD_CONFIG.replace('privatePath="lib"', 'privatePath="libs"'))
+        expect(any(p == 'probing privatePath is not lib: Atrio.Browser.exe.config' for p in problems()),
+               f'probing to another folder fails: {problems()}')
+        for name in PROBING_CONFIGS:
+            write(folder, name, GOOD_CONFIG)
+        expect(not problems(), f'and it passes with probing nested in the three: {problems()}')
 
         # An add-on with an empty en_US.xaml and nothing else loses both the file and the folder.
         write(folder, 'Extensions/Quiet/Localization/es_es.xaml', texts(Only=''))
@@ -391,9 +504,9 @@ def selftest():
                f'an empty English file goes only when it is alone: {gone}')
         write(folder, 'Extensions/Quiet/Localization/es_es.xaml', texts(Only='Solo'))
 
-        missing = ['Atrio.exe', 'libcef.dll', 'locales/en-US.pak', 'System.IO.Abstractions.dll',
+        missing = ['Atrio.exe', 'libcef.dll', 'locales/en-US.pak', 'lib/System.IO.Abstractions.dll',
                    'Localization/fr_FR.xaml', 'Extensions/Store/extension.yaml', 'Extensions/Store/Module.dll',
-                   'Extensions/Store/icon.png', 'Extensions/Store/Localization/en_US.xaml', 'Shared.dll',
+                   'Extensions/Store/icon.png', 'Extensions/Store/Localization/en_US.xaml', 'lib/Shared.dll',
                    'Extensions/Store/Asked.dll']
         for path in missing:
             target = os.path.join(folder, *path.split('/'))
@@ -413,6 +526,10 @@ def selftest():
             write(earlier, 'Themes/Desktop/Default/Views/Main.xaml', 'x')
             expect(unexplained(folder, earlier) == ['gone for no rule: Themes/Desktop/Default/Views/Main.xaml'],
                    'what no rule takes is not')
+            write(earlier, 'Moved.dll', fake_dll(extra=b'was in the root'))
+            write(folder, 'lib/Moved.dll', fake_dll(extra=b'was in the root'))
+            expect(unexplained(folder, earlier) == ['gone for no rule: Themes/Desktop/Default/Views/Main.xaml'],
+                   f'a library that moved to lib\\ is explained: {unexplained(folder, earlier)}')
         finally:
             shutil.rmtree(earlier)
     finally:

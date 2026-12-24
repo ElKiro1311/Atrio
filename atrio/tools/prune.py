@@ -245,6 +245,10 @@ def plan(folder):
 
     shared = {n.lower(): os.path.join(folder, n) for n in os.listdir(folder)
               if n.lower().endswith('.dll') and os.path.join(folder, n) not in found}
+    # The libraries of the program may already live in lib\ (to_lib.py moves them there after this runs in the build).
+    lib = os.path.join(folder, 'lib')
+    if os.path.isdir(lib):
+        shared.update({n.lower(): os.path.join(lib, n) for n in os.listdir(lib) if n.lower().endswith('.dll')})
     root_hashes = {name: _hash(path) for name, path in shared.items()}
 
     for path in _files(folder):
