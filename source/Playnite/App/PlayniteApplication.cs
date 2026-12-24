@@ -1157,6 +1157,21 @@ namespace Playnite
                 {
                     logger.Error(exc, "Failed to clear CEF cache.");
                 }
+
+                // The stores in the browser of Windows live in their own folder: clearing the web cache must
+                // clear them too, or the button does nothing for a store that will not let anyone in. The
+                // browsers of the links and the extensions keep theirs.
+                try
+                {
+                    if (Directory.Exists(PlaynitePaths.StoreBrowserPath))
+                    {
+                        FileSystem.DeleteDirectory(PlaynitePaths.StoreBrowserPath);
+                    }
+                }
+                catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(exc, "Failed to clear the stores cache of the Windows browser.");
+                }
             }
 
             CefTools.ConfigureCef(AppSettings.TraceLogEnabled);

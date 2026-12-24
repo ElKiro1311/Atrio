@@ -131,6 +131,9 @@ namespace Playnite.DesktopApp.ViewModels
 
         public List<Playnite.Atrio.BrowserOption> AvailableBrowsers { get; } = Playnite.Atrio.LinkBrowsers.GetOptions();
 
+        /// <summary>Without the Windows browser the stores stay in the browser of Atrio, so the switch can't be turned on.</summary>
+        public bool StoreWindowsBrowserAvailable => Playnite.WebView.WebViewFactory.IsWindowsBrowserAvailable();
+
         public List<string> AvailableFonts
         {
             get => System.Drawing.FontFamily.Families.Where(a => !a.Name.IsNullOrEmpty()).Select(a => a.Name).ToList();

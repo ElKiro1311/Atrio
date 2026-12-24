@@ -1,0 +1,19 @@
+﻿<controls:WindowBase x:Class="Playnite.Windows.WindowsWebViewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:Playnite.Windows"
+        xmlns:webview="clr-namespace:Playnite.WebView"
+        mc:Ignorable="d" Loaded="Window_Loaded"
+        Title="" Height="450" Width="800"
+        xmlns:controls="clr-namespace:Playnite.Controls"
+        Style="{DynamicResource StandardWindowStyle}"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel Name="PanelContent">
+        <TextBox Name="AddressBox"
+                 Background="{DynamicResource NormalBrushDark}"
+                 DockPanel.Dock="Top" IsReadOnly="True" BorderThickness="0"/>
+        <webview:WindowsBrowserHost x:Name="BrowserHost" DockPanel.Dock="Bottom" />
+    </DockPanel>
+</controls:WindowBase>

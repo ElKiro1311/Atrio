@@ -55,6 +55,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ScreenGeometryTests.cs" Link="ScreenGeometryTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ListExtensionsTests.cs" Link="ListExtensionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\BrowserCachesTests.cs" Link="BrowserCachesTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\WindowsBrowserTests.cs" Link="WindowsBrowserTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />
@@ -70,5 +71,6 @@
     <!-- Playnite.dll asks for these; this test program has no lib\ probing of its own, so it references them directly. -->
     <Reference Include="LiteDB"><HintPath>$(AtrioApp)\lib\LiteDB.dll</HintPath></Reference>
     <Reference Include="AngleSharp"><HintPath>$(AtrioApp)\lib\AngleSharp.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(AtrioApp)\lib\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

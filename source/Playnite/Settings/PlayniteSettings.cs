@@ -1087,6 +1087,23 @@ namespace Playnite
             }
         }
 
+        private bool storeWebViewsUseWindowsBrowser = false;
+
+        /// <summary>Experimental: the store pages of the add-ons open in the browser that Windows brings (WebView2) instead of the browser of Atrio.</summary>
+        public bool StoreWebViewsUseWindowsBrowser
+        {
+            get
+            {
+                return storeWebViewsUseWindowsBrowser;
+            }
+
+            set
+            {
+                storeWebViewsUseWindowsBrowser = value;
+                OnPropertyChanged();
+            }
+        }
+
         private Dock sidebarPosition = Dock.Left;
         public Dock SidebarPosition
         {

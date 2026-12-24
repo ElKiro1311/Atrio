@@ -1414,6 +1414,9 @@ Open new issue on Playnite's GitHub page with a request to fix corruption in you
     <sys:String x:Key="LOCAtrioBrowserInternal">Atrio browser</sys:String>
     <sys:String x:Key="LOCAtrioBrowserSystem">Windows default browser</sys:String>
     <sys:String x:Key="LOCAtrioLinksOpenIn">Open links in:</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowser">Open the stores with the Windows browser (experimental)</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowserHint">It applies to the next store window you open, no restart needed. You will have to sign in to each store again when you turn it on.</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowserUnavailable">The Windows browser (WebView2) is not on this computer, so the stores keep using the other browser.</sys:String>
     <sys:String x:Key="LOCAtrioBrowserBack">Back</sys:String>
     <sys:String x:Key="LOCAtrioBrowserForward">Forward</sys:String>
     <sys:String x:Key="LOCAtrioBrowserReload">Reload</sys:String>

@@ -49,6 +49,7 @@ namespace Playnite
         public static string ThemesUserDataPath { get; private set; }
         public static string UninstallerPath { get; }
         public static string BrowserCachePath { get; private set; }
+        public static string StoreBrowserPath { get; private set; }
         public static string TempPath { get; }
         public static string LogPath { get; private set; }
         public static string ConfigFilePath { get; private set; }
@@ -99,6 +100,7 @@ namespace Playnite
             AddonLicenseAgreementsFilePath = Path.Combine(ConfigRootPath, "licenseagreements.json");
             ExtensionsUserDataPath = Path.Combine(ConfigRootPath, ExtensionsDirName);
             BrowserCachePath = Path.Combine(ConfigRootPath, "browsercache");
+            StoreBrowserPath = Path.Combine(ConfigRootPath, "browser", "stores");
             LogPath = Path.Combine(ConfigRootPath, "atrio.log");
             ConfigFilePath = Path.Combine(ConfigRootPath, ConfigFileName);
             FullscreenConfigFilePath = Path.Combine(ConfigRootPath, FullscreenConfigFileName);

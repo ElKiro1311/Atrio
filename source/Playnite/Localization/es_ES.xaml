@@ -1410,6 +1410,9 @@ Abre un nuevo problema en la página de GitHub de Playnite con una solicitud par
     <sys:String x:Key="LOCAtrioBrowserInternal">Navegador de Atrio</sys:String>
     <sys:String x:Key="LOCAtrioBrowserSystem">Navegador predeterminado de Windows</sys:String>
     <sys:String x:Key="LOCAtrioLinksOpenIn">Abrir los enlaces en:</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowser">Abrir las tiendas con el navegador de Windows (en pruebas)</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowserHint">Se aplica a la próxima ventana de tienda que abras, sin reiniciar. Habrá que volver a entrar en cada tienda al activarlo.</sys:String>
+    <sys:String x:Key="LOCAtrioStoreWindowsBrowserUnavailable">El navegador de Windows (WebView2) no está en este ordenador, así que las tiendas siguen con el otro navegador.</sys:String>
     <sys:String x:Key="LOCAtrioBrowserBack">Atrás</sys:String>
     <sys:String x:Key="LOCAtrioBrowserForward">Adelante</sys:String>
     <sys:String x:Key="LOCAtrioBrowserReload">Recargar</sys:String>

@@ -53,6 +53,17 @@
                       ItemsSource="{Binding AvailableBrowsers}" />
         </StackPanel>
 
+        <StackPanel Margin="25,8,5,0">
+            <CheckBox Content="{DynamicResource LOCAtrioStoreWindowsBrowser}"
+                      IsChecked="{Binding Settings.StoreWebViewsUseWindowsBrowser}"
+                      IsEnabled="{Binding StoreWindowsBrowserAvailable}" />
+            <TextBlock Margin="0,2,0,0" TextWrapping="Wrap"
+                       Text="{DynamicResource LOCAtrioStoreWindowsBrowserHint}" />
+            <TextBlock Margin="0,2,0,0" TextWrapping="Wrap"
+                       Text="{DynamicResource LOCAtrioStoreWindowsBrowserUnavailable}"
+                       Visibility="{Binding StoreWindowsBrowserAvailable, Converter={StaticResource InvertedBooleanToVisibilityConverter}}" />
+        </StackPanel>
+
         <StackPanel Orientation="Horizontal" Margin="5,15,5,0">
             <TextBlock Text="{DynamicResource LOCSettingsAfterGameStart}" Margin="0,0,5,0"
                        VerticalAlignment="Center" />
