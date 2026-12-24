@@ -1,0 +1,60 @@
+{
+  "firstRun": {
+    "open.cpu_ms": 5000,
+    "open.read_mb": 100,
+    "open.processes_started": 3,
+    "open.cpu_thread_ui_ms": 3000,
+    "open.cpu_thread_render_ms": 500,
+    "open.cpu_thread_runtime_ms": 800,
+    "open.cpu_thread_other_ms": 0,
+    "open.cpu_other_processes_ms": 400,
+    "open.ready_cpu_ms": 4200,
+    "open.ready_seconds": 2.5,
+    "walk.cpu_ms": 4000,
+    "walk.read_mb": 10,
+    "walk.cpu_thread_ui_ms": 2500,
+    "walk.cpu_thread_render_ms": 1200,
+    "walk.cpu_thread_runtime_ms": 300,
+    "walk.cpu_thread_other_ms": 200,
+    "walk.cpu_other_processes_ms": 200,
+    "walk.pixels": 38000,
+    "walk.frames": 2300,
+    "walk.fps": 170,
+    "wheel.frames": 500,
+    "wheel.fps": 200,
+    "open.games_listed": 2075,
+    "idle.cpu_ms": 50,
+    "idle.cpu_thread_ui_ms": 30,
+    "idle.cpu_other_processes_ms": 10,
+    "memory.open.private_mb": 300,
+    "memory.open.managed_mb": 50,
+    "memory.open.private_main_process_mb": 200,
+    "memory.open.private_other_processes_mb": 100,
+    "memory.open.processes": 2,
+    "memory.after_walk.private_mb": 450,
+    "memory.after_walk.managed_mb": 80,
+    "memory.after_idle.private_mb": 430,
+    "open.gc_count": 3,
+    "open.gc_ms": 45.5,
+    "open.jit_ms": 800,
+    "walk.gc_count": 20
+  },
+  "summary": {
+    "open.cpu_ms": [ 5000, 4800, 5200 ],
+    "walk.cpu_ms": [ 4000, 3800, 4200 ],
+    "idle.cpu_ms": [ 50, 30, 70 ],
+    "open.ready_seconds": [ 2.5, 2.3, 2.7 ],
+    "open.gc_count": [ 3, 3, 3 ]
+  },
+  "compare": {
+    "before": { "a.cpu_ms": { "median": 1000 }, "b.private_mb": { "median": 200 }, "c.ready_seconds": { "median": 1 }, "d.cpu_ms": { "median": 50 }, "e.gc_count": { "median": 10 }, "f.cpu_ms": { "median": 0 } },
+    "after": { "a.cpu_ms": { "median": 1200 }, "b.private_mb": { "median": 215 }, "c.ready_seconds": { "median": 5 }, "d.cpu_ms": { "median": 100 }, "e.gc_count": { "median": 14 }, "f.cpu_ms": { "median": 500 } },
+    "differs": [ "a.cpu_ms", "e.gc_count", "f.cpu_ms" ]
+  },
+  "events": {
+    "open": { "gc_count": 1, "gc_gen2": 0, "gc_ms": 20, "jit_methods": 3, "jit_ms": 85, "assemblies": 2, "exceptions": 1 },
+    "walk": { "gc_count": 1, "gc_gen2": 1, "gc_ms": 40, "jit_methods": 0, "jit_ms": 0, "assemblies": 0, "exceptions": 0 },
+    "modules": [ { "module": "SteamLibrary", "methods": 1, "ms": 50 }, { "module": "Atrio", "methods": 2, "ms": 35 } ],
+    "slowest": "Steam.Client.Load"
+  }
+}

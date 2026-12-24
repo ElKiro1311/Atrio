@@ -1,0 +1,1 @@
+{"summary": {"a.cpu_ms": {"median": 1200}, "b.private_mb": {"median": 215}, "c.ready_seconds": {"median": 5}, "d.cpu_ms": {"median": 100}, "e.gc_count": {"median": 14}, "f.cpu_ms": {"median": 500}}}

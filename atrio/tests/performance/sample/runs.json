@@ -1,0 +1,45 @@
+[
+  {
+    "listed": 2075,
+    "scrolls": [ { "from": 0, "to": 38000, "fps": 170, "frames": 1100 }, { "from": 38000, "to": 0, "fps": 180, "frames": 1200 }, { "from": 0, "to": 6000, "fps": 200, "frames": 500 } ],
+    "ready": { "ms": 2500, "cpu100ns": 42000000, "readBytes": 94371840 },
+    "events": [
+      { "phase": "open", "gc_count": 3, "gc_gen2": 1, "gc_ms": 45.5, "jit_methods": 100, "jit_ms": 800, "assemblies": 90, "exceptions": 2 },
+      { "phase": "walk", "gc_count": 20, "gc_gen2": 0, "gc_ms": 300, "jit_methods": 10, "jit_ms": 40, "assemblies": 0, "exceptions": 0 }
+    ],
+    "marks": [
+      { "name": "open", "cpu100ns": 50000000, "readBytes": 104857600, "processes": 3, "procs": [
+        { "pid": 10, "main": true, "private": 209715200, "working": 157286400, "managed": 52428800, "threads": [
+          { "id": 1, "ms": 3000, "kind": "ui" }, { "id": 2, "ms": 500, "kind": "render" }, { "id": 3, "ms": 800, "kind": "runtime" } ] },
+        { "pid": 20, "main": false, "private": 104857600, "working": 52428800, "managed": 0, "threads": [ { "id": 9, "ms": 400, "kind": "other" } ] } ] },
+      { "name": "walk", "cpu100ns": 90000000, "readBytes": 115343360, "processes": 3, "procs": [
+        { "pid": 10, "main": true, "private": 314572800, "working": 209715200, "managed": 83886080, "threads": [
+          { "id": 1, "ms": 5500, "kind": "ui" }, { "id": 2, "ms": 1700, "kind": "render" }, { "id": 3, "ms": 1100, "kind": "runtime" },
+          { "id": 4, "ms": 200, "kind": "other" } ] },
+        { "pid": 20, "main": false, "private": 157286400, "working": 52428800, "managed": 0, "threads": [ { "id": 9, "ms": 600, "kind": "other" } ] } ] },
+      { "name": "idle", "cpu100ns": 90500000, "readBytes": 115343360, "processes": 3, "procs": [
+        { "pid": 10, "main": true, "private": 293601280, "working": 209715200, "managed": 83886080, "threads": [
+          { "id": 1, "ms": 5530, "kind": "ui" }, { "id": 2, "ms": 1710, "kind": "render" }, { "id": 3, "ms": 1100, "kind": "runtime" },
+          { "id": 4, "ms": 200, "kind": "other" } ] },
+        { "pid": 20, "main": false, "private": 157286400, "working": 52428800, "managed": 0, "threads": [ { "id": 9, "ms": 610, "kind": "other" } ] } ] }
+    ]
+  },
+  {
+    "ready": { "ms": 2700, "cpu100ns": 44000000, "readBytes": 94371840 },
+    "events": null,
+    "marks": [
+      { "name": "open", "cpu100ns": 52000000, "readBytes": 104857600, "processes": 3, "procs": [] },
+      { "name": "walk", "cpu100ns": 90000000, "readBytes": 115343360, "processes": 3, "procs": [] },
+      { "name": "idle", "cpu100ns": 90700000, "readBytes": 115343360, "processes": 3, "procs": [] }
+    ]
+  },
+  {
+    "ready": { "ms": 2300, "cpu100ns": 41000000, "readBytes": 94371840 },
+    "events": null,
+    "marks": [
+      { "name": "open", "cpu100ns": 48000000, "readBytes": 104857600, "processes": 3, "procs": [] },
+      { "name": "walk", "cpu100ns": 90000000, "readBytes": 115343360, "processes": 3, "procs": [] },
+      { "name": "idle", "cpu100ns": 90300000, "readBytes": 115343360, "processes": 3, "procs": [] }
+    ]
+  }
+]
