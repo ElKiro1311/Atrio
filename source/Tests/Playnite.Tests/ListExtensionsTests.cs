@@ -4,6 +4,8 @@ using Playnite.SDK.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -170,14 +172,37 @@ namespace Playnite.Tests
         public void ToHashSetTest()
         {
             var list = new List<int> { 1, 2, 3, 4, };
-            var hash = list.ToHashSet();
+            var hash = ListExtensions.ToHashSet(list);
             Assert.AreEqual(4, hash.Count);
 
             list = new List<int> { 1, 2, 3, 4, 2, 3 };
-            hash = list.ToHashSet();
+            hash = ListExtensions.ToHashSet(list);
             Assert.AreEqual(4, hash.Count);
 
-            new List<int>(0).ToHashSet();
+            var empty = ListExtensions.ToHashSet(new List<int>(0));
+            Assert.IsNotNull(empty);
+            Assert.AreEqual(0, empty.Count);
+
+            Assert.IsNull(ListExtensions.ToHashSet<int>(null));
+        }
+
+        [Test]
+        public void ToHashSetKeepsPluginSignatureTest()
+        {
+            // Add-ons already compiled against Playnite.SDK call this method by name and signature, so it has to stay
+            // public, static and generic over IEnumerable<T> returning HashSet<T>. It is no longer an extension method:
+            // .NET Framework 4.7.2 ships its own Enumerable.ToHashSet, and having both made every call ambiguous (CS0121).
+            var method = typeof(ListExtensions).GetMethod("ToHashSet", BindingFlags.Public | BindingFlags.Static);
+            Assert.IsNotNull(method, "ListExtensions.ToHashSet must stay public and static.");
+            Assert.IsTrue(method.IsGenericMethodDefinition);
+            Assert.AreEqual(1, method.GetGenericArguments().Length);
+            Assert.IsEmpty(method.GetCustomAttributes(typeof(ExtensionAttribute), false));
+
+            var typeParameter = method.GetGenericArguments()[0];
+            var parameters = method.GetParameters();
+            Assert.AreEqual(1, parameters.Length);
+            Assert.AreEqual(typeof(IEnumerable<>).MakeGenericType(typeParameter), parameters[0].ParameterType);
+            Assert.AreEqual(typeof(HashSet<>).MakeGenericType(typeParameter), method.ReturnType);
         }
     }
 }

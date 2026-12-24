@@ -578,20 +578,20 @@ namespace Playnite.DesktopApp.ViewModels
                         var metadata = new GameMetadata
                         {
                             Name = provider.GetName(fieldArgs),
-                            Genres = provider.GetGenres(fieldArgs)?.Where(a => a != null).ToHashSet(),
+                            Genres = ListExtensions.ToHashSet(provider.GetGenres(fieldArgs)?.Where(a => a != null)),
                             ReleaseDate = provider.GetReleaseDate(fieldArgs),
-                            Developers = provider.GetDevelopers(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Publishers = provider.GetPublishers(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Tags = provider.GetTags(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Features = provider.GetFeatures(fieldArgs)?.Where(a => a != null).ToHashSet(),
+                            Developers = ListExtensions.ToHashSet(provider.GetDevelopers(fieldArgs)?.Where(a => a != null)),
+                            Publishers = ListExtensions.ToHashSet(provider.GetPublishers(fieldArgs)?.Where(a => a != null)),
+                            Tags = ListExtensions.ToHashSet(provider.GetTags(fieldArgs)?.Where(a => a != null)),
+                            Features = ListExtensions.ToHashSet(provider.GetFeatures(fieldArgs)?.Where(a => a != null)),
                             Description = provider.GetDescription(fieldArgs),
                             Links = provider.GetLinks(fieldArgs)?.Where(a => a != null).ToList(),
                             CriticScore = provider.GetCriticScore(fieldArgs),
                             CommunityScore = provider.GetCommunityScore(fieldArgs),
-                            AgeRatings = provider.GetAgeRatings(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Series = provider.GetSeries(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Regions = provider.GetRegions(fieldArgs)?.Where(a => a != null).ToHashSet(),
-                            Platforms = provider.GetPlatforms(fieldArgs)?.Where(a => a != null).ToHashSet(),
+                            AgeRatings = ListExtensions.ToHashSet(provider.GetAgeRatings(fieldArgs)?.Where(a => a != null)),
+                            Series = ListExtensions.ToHashSet(provider.GetSeries(fieldArgs)?.Where(a => a != null)),
+                            Regions = ListExtensions.ToHashSet(provider.GetRegions(fieldArgs)?.Where(a => a != null)),
+                            Platforms = ListExtensions.ToHashSet(provider.GetPlatforms(fieldArgs)?.Where(a => a != null)),
                             Icon = provider.GetIcon(fieldArgs),
                             CoverImage = provider.GetCoverImage(fieldArgs),
                             BackgroundImage = provider.GetBackgroundImage(fieldArgs),
@@ -671,18 +671,18 @@ namespace Playnite.DesktopApp.ViewModels
             input = input.Replace("{ReleaseYear}", yearToReplace, StringComparison.OrdinalIgnoreCase);
             input = input.Replace("{Platform}", editingGame.Platforms?.FirstOrDefault()?.Name, StringComparison.OrdinalIgnoreCase);
 
-            var devs = Developers.
+            var devs = ListExtensions.ToHashSet(
+                Developers.
                 Where(a => a.Selected == true).
                 Select(a => a.Item).
-                Cast<Company>().
-                ToHashSet();
+                Cast<Company>());
             input = input.Replace("{Developers}", string.Join(", ", devs));
 
-            var pubs = Publishers.
+            var pubs = ListExtensions.ToHashSet(
+                Publishers.
                 Where(a => a.Selected == true).
                 Select(a => a.Item).
-                Cast<Company>().
-                ToHashSet();
+                Cast<Company>());
             input = input.Replace("{Publishers}", string.Join(", ", pubs));
 
             return input;

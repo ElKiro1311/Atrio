@@ -53,6 +53,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OptiScalerSettingsTests.cs" Link="OptiScalerSettingsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OptiScalerTransactionsTests.cs" Link="OptiScalerTransactionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ScreenGeometryTests.cs" Link="ScreenGeometryTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\ListExtensionsTests.cs" Link="ListExtensionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\BrowserCachesTests.cs" Link="BrowserCachesTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />

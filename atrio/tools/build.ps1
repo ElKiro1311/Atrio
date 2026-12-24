@@ -121,6 +121,25 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to leave out what nothing uses' }
 & $python (Join-Path $root 'atrio\tools\to_lib.py') $temporary
 if ($LASTEXITCODE -ne 0) { throw 'Failed to move the libraries to lib' }
 
+if ($Bench) {
+    # The package test (atrio\tests\package\open_layout.ps1) checks a third-party add-on built against this folder's
+    # own libraries. Build it here, with the dotnet and packages the program was just built with, and leave it in
+    # Extensions\ThirdPartyTest: the test then finds it ready and needs no .NET SDK of its own (a folder copied
+    # without .tools\dotnet has none, and the dotnet host on PATH may have no SDK either). Bench only: a published
+    # version never carries it.
+    $thirdPartyDir = Join-Path $temporary 'Extensions\ThirdPartyTest'
+    $thirdPartyBuild = Join-Path $temporary 'thirdparty-build'
+    New-Item -ItemType Directory -Force $thirdPartyDir, $thirdPartyBuild | Out-Null
+    Copy-Item (Join-Path $root 'atrio\tests\package\thirdparty\*') $thirdPartyBuild -Recurse -Force
+    & $dotnet 'build' (Join-Path $thirdPartyBuild 'ThirdParty.csproj') '-nologo' '-c' 'Release' '-v:q' `
+        '-p:Platform=x86' "-p:AtrioApp=$temporary" "-p:OutputPath=$thirdPartyDir\" `
+        '-p:DebugType=none' '-p:DebugSymbols=false' '-p:RestoreIgnoreFailedSources=true'
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $thirdPartyDir 'ThirdParty.dll'))) { throw 'Failed to build the third-party test add-on' }
+    Copy-Item (Join-Path $thirdPartyBuild 'extension.yaml') $thirdPartyDir -Force
+    Copy-Item (Join-Path $thirdPartyBuild 'icon.png') $thirdPartyDir -Force
+    Remove-Item $thirdPartyBuild -Recurse -Force
+}
+
 Copy-Item (Join-Path $root 'atrio\README.txt') (Join-Path $temporary 'README.txt') -Force
 Copy-Item (Join-Path $root 'atrio\LEEME.txt') (Join-Path $temporary 'LEEME.txt') -Force
 Copy-Item (Join-Path $root 'LICENSE.md') (Join-Path $temporary 'LICENSE.md') -Force

@@ -460,7 +460,7 @@ namespace System.Collections.Generic
         /// <typeparam name="T"></typeparam>
         /// <param name="source"></param>
         /// <returns></returns>
-        public static HashSet<T> ToHashSet<T>(this IEnumerable<T> source)
+        public static HashSet<T> ToHashSet<T>(IEnumerable<T> source)
         {
             if (source == null)
             {

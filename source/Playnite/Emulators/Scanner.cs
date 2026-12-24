@@ -206,8 +206,8 @@ namespace Playnite.Emulators
             importedFiles = database.GetImportedRomFiles(emulator.InstallDir);
             var globalScanConfig = database.GetGameScannersSettings();
             var crcExclusions = string.Join(";",
-                ListExtensions.Merge(globalScanConfig.CrcExcludeFileTypes, scanner.CrcExcludeFileTypes).
-                Select(a => a.ToLower().Trim()).ToHashSet());
+                ListExtensions.ToHashSet(ListExtensions.Merge(globalScanConfig.CrcExcludeFileTypes, scanner.CrcExcludeFileTypes).
+                Select(a => a.ToLower().Trim())));
             var dirToScan = PlaynitePaths.ExpandVariables(scanner.Directory, emulator.InstallDir, true);
 
             fileExclusions = ParseExclusions(dirToScan, scanner.ExcludedFiles);

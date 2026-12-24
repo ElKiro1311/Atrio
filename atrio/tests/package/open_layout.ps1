@@ -92,11 +92,28 @@ else {
     $buildDir = Join-Path $work 'thirdparty-build'
     New-Item -ItemType Directory -Force $buildDir | Out-Null
     Copy-Item (Join-Path $srcDir '*') $buildDir -Recurse -Force
-    $dotnet = Join-Path $root '.tools\dotnet\dotnet.exe'
-    if (-not (Test-Path $dotnet)) {
-        $found = Get-Command dotnet -ErrorAction SilentlyContinue
-        if ($found) { $dotnet = $found.Source } else { $dotnet = $null }
+    # A dotnet host with no SDK cannot build anything ("Learn about SDK resolution"): a folder copied without
+    # .tools\dotnet falls back to the dotnet on PATH, which may be only the host. So accept a candidate only when
+    # it lists an SDK, and look where a shared .tools lives too: next to the packages in NUGET_PACKAGES.
+    function Find-DotnetWithSdk {
+        $candidates = @((Join-Path $root '.tools\dotnet\dotnet.exe'))
+        if ($env:NUGET_PACKAGES) {
+            $candidates += (Join-Path (Split-Path $env:NUGET_PACKAGES) 'dotnet\dotnet.exe')
+        }
+        foreach ($dir in ($env:PATH -split ';')) {
+            if ($dir) { $candidates += (Join-Path $dir 'dotnet.exe') }
+        }
+        $command = Get-Command dotnet -ErrorAction SilentlyContinue
+        if ($command) { $candidates += $command.Source }
+        foreach ($candidate in $candidates) {
+            if ($candidate -and (Test-Path $candidate)) {
+                $sdks = & $candidate --list-sdks 2>$null
+                if ($LASTEXITCODE -eq 0 -and $sdks) { return $candidate }
+            }
+        }
+        return $null
     }
+    $dotnet = Find-DotnetWithSdk
     $nuget = Join-Path $root '.tools\nuget'
     if ((Test-Path $nuget) -and -not $env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = $nuget }
     if (-not $dotnet) {
