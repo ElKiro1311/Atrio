@@ -225,7 +225,7 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
             continue
         assembly = assemblies.read_file(os.path.join(folder, *path.split('/')))
         here = path[:path.rfind('/') + 1].lower()
-        for name, token in assembly.references if assembly else []:
+        for name, _, token in assembly.references if assembly else []:
             wanted = name.lower() + '.dll'
             if wanted in top or here + wanted in lower or name.lower() + '.exe' in top or 'lib/' + wanted in lower:
                 continue
@@ -263,8 +263,9 @@ def known_addons():
 
 # ---------------------------------------------------------------- selftest
 
-def fake_dll(references=(), natives=(), extra=b''):
-    """The smallest .NET library there can be: it says what it asks for and nothing else."""
+def fake_dll(references=(), natives=(), extra=b'', name='Fake', version=(1, 0, 0, 0)):
+    """The smallest .NET library there can be: it says its name, version and what it asks for and nothing else.
+    A reference is (name, token) or (name, version, token)."""
     strings, blobs = bytearray(b'\0'), bytearray(b'\0')
 
     def string(text):
@@ -277,12 +278,23 @@ def fake_dll(references=(), natives=(), extra=b''):
         blobs.extend(bytes([len(data)]) + data)
         return at
 
-    tables = {0x00: [struct.pack('<5H', 0, string('Fake.dll'), 0, 0, 0)]}
+    tables = {
+        0x00: [struct.pack('<5H', 0, string(name + '.dll'), 0, 0, 0)],
+        0x20: [struct.pack('<I4HIHHH', 0, version[0], version[1], version[2], version[3], 0, 0, string(name), 0)],
+    }
     if natives:
         tables[0x1A] = [struct.pack('<H', string(n)) for n in natives]
     if references:
-        tables[0x23] = [struct.pack('<4HI4H', 1, 0, 0, 0, 0, blob(bytes.fromhex(token)), string(name), 0, 0)
-                        for name, token in references]
+        rows = []
+        for reference in references:
+            if len(reference) == 3:
+                ref_name, ref_version, ref_token = reference
+            else:
+                ref_name, ref_token = reference
+                ref_version = version
+            rows.append(struct.pack('<4HI4H', ref_version[0], ref_version[1], ref_version[2], ref_version[3], 0,
+                                    blob(bytes.fromhex(ref_token)), string(ref_name), 0, 0))
+        tables[0x23] = rows
     stream = struct.pack('<I4BQQ', 0, 2, 0, 0, 1, sum(1 << t for t in tables), 0)
     stream += b''.join(struct.pack('<I', len(tables[t])) for t in sorted(tables))
     stream += b''.join(b''.join(tables[t]) for t in sorted(tables))
@@ -331,10 +343,10 @@ def write_list(folder):
 
 
 FAKE_ADDONS = [{'id': i, 'name': i} for i in ('Store', 'PlayniteAchievements', 'playnite-indiegala-plugin', 'Quiet')]
-SHARED = fake_dll(extra=b'shared')
+SHARED = fake_dll(extra=b'shared', name='Shared')
 OWN = 'cc7b13ffcd2ddd52'
 # Like netstandard in Viveport: the add-on's copy of this one goes, and what it asks for is its own, in another version.
-BRIDGE = fake_dll([('Leaf', OWN)], extra=b'bridge')
+BRIDGE = fake_dll([('Leaf', OWN)], extra=b'bridge', name='Bridge')
 
 
 GOOD_CONFIG = ('<?xml version="1.0" encoding="utf-8"?>\n<configuration><startup>'
@@ -360,29 +372,40 @@ def make_right_package(folder):
     for language in ('de_DE', 'fr_FR'):
         write(folder, f'Localization/{language}.xaml', texts(LanguageName=language))
     write(folder, 'lib/Shared.dll', SHARED)
-    write(folder, 'lib/Other.dll', fake_dll(extra=b'one version'))
+    write(folder, 'lib/Other.dll', fake_dll(extra=b'one version', name='Other', version=(1, 0, 0, 0)))
     write(folder, 'lib/Bridge.dll', BRIDGE)
-    write(folder, 'lib/Leaf.dll', fake_dll(extra=b'the program\'s version'))
+    write(folder, 'lib/Leaf.dll', fake_dll(extra=b'the program\'s version', name='Leaf'))
+    write(folder, 'lib/LibSame.dll', fake_dll(extra=b'program copy', name='LibSame'))
+    write(folder, 'lib/OtherVersion.dll', fake_dll(extra=b'program other version', name='OtherVersion'))
 
     for addon in FAKE_ADDONS:
         base = f"Extensions/{addon['id']}/"
         write(folder, base + 'extension.yaml', f"Id: {addon['id']}\nModule: Module.dll\nIcon: icon.png\n")
         write(folder, base + 'icon.png', 'png')
-        write(folder, base + 'Module.dll', fake_dll())
+        write(folder, base + 'Module.dll', fake_dll(name='Module'))
 
     store = 'Extensions/Store/'
     write(folder, store + 'Module.dll', fake_dll(
-        [('Asked', OWN), ('Shared', OWN), ('Other', OWN), ('Bridge', OWN), ('mscorlib', 'b77a5c561934e089')],
+        [('Asked', OWN), ('Shared', OWN), ('Other', (2, 0, 0, 0), OWN), ('Bridge', OWN),
+         ('LibSame', OWN), ('OtherVersion', (2, 0, 0, 0), OWN),
+         ('System.Collections', (4, 0, 11, 0), 'b03f5f7f11d50a3a'),
+         ('System.ValueTuple', (4, 0, 3, 0), 'cc7b13ffcd2ddd51'),
+         ('mscorlib', 'b77a5c561934e089')],
         ['nativeasked.dll'],
-        extra='Loaded.By.Name'.encode('utf-16-le')))
-    write(folder, store + 'Asked.dll', fake_dll([('AskedByAsked', OWN)]))
-    write(folder, store + 'AskedByAsked.dll', fake_dll(extra=b'second step'))
-    write(folder, store + 'Loaded.By.Name.dll', fake_dll(extra=b'by name'))
+        extra='Loaded.By.Name'.encode('utf-16-le'), name='Module'))
+    write(folder, store + 'Asked.dll', fake_dll([('AskedByAsked', OWN)], name='Asked'))
+    write(folder, store + 'AskedByAsked.dll', fake_dll(extra=b'second step', name='AskedByAsked'))
+    write(folder, store + 'Loaded.By.Name.dll', fake_dll(extra=b'by name', name='Loaded.By.Name'))
     write(folder, store + 'NativeAsked.dll', b'MZ native')
     write(folder, store + 'Native.Unmentioned.dll', b'MZ native, loaded by a path built at run time')
-    write(folder, store + 'Other.dll', fake_dll(extra=b'another version'))
-    write(folder, store + 'Leaf.dll', fake_dll(extra=b'the add-on\'s version'))
-    write(folder, store + 'Settings.dll', fake_dll(extra=b'OpenExeConfiguration'))
+    write(folder, store + 'Other.dll', fake_dll(extra=b'another version', name='Other', version=(2, 0, 0, 0)))
+    write(folder, store + 'Leaf.dll', fake_dll(extra=b'the add-on\'s version', name='Leaf', version=(2, 0, 0, 0)))
+    write(folder, store + 'OtherVersion.dll', fake_dll(extra=b'addon other version', name='OtherVersion',
+                                                      version=(2, 0, 0, 0)))
+    # A facade as old as the one .NET Framework 4.7.2 has, but the add-on asks for a newer one: it stays.
+    write(folder, store + 'System.ValueTuple.dll', fake_dll(name='System.ValueTuple', version=(4, 0, 2, 0),
+                                                           extra=b'same as the framework'))
+    write(folder, store + 'Settings.dll', fake_dll(extra=b'OpenExeConfiguration', name='Settings'))
     write(folder, store + 'Settings.dll.config', '<configuration/>')
     write(folder, store + 'library.yaml', 'UsesLibrary: Settings.dll\n')
     write(folder, store + 'data.xml', '<games/>')
@@ -411,14 +434,17 @@ def add_leftovers(folder):
     write(folder, 'locales/es.pak', 'pak')
     write(folder, 'Shared.xml', doc)
     write(folder, 'lib/Shared.dll.config', '<configuration/>')
-    write(folder, 'Microsoft.Web.WebView2.WinForms.dll', fake_dll(extra=b'forms'))
-    write(folder, 'Playnite.Deps.dll', fake_dll(extra=b'no code'))
+    write(folder, 'Microsoft.Web.WebView2.WinForms.dll', fake_dll(extra=b'forms', name='Microsoft.Web.WebView2.WinForms'))
+    write(folder, 'Playnite.Deps.dll', fake_dll(extra=b'no code', name='Playnite.Deps'))
     write(folder, 'runtimes/win-x86/native/WebView2Loader.dll', 'WebView2Loader.dll')
     store = 'Extensions/Store/'
     write(folder, store + 'Shared.dll', SHARED)
     write(folder, store + 'Bridge.dll', BRIDGE)
-    write(folder, store + 'Nobody.Asks.dll', fake_dll([('Nobody.Else', OWN)], extra=b'unasked'))
-    write(folder, store + 'Nobody.Else.dll', fake_dll(extra=b'only asked by the unasked one'))
+    write(folder, store + 'System.Collections.dll', fake_dll(name='System.Collections', version=(4, 0, 11, 0),
+                                                           extra=b'from the framework'))
+    write(folder, store + 'LibSame.dll', fake_dll(name='LibSame', extra=b'add-on copy'))
+    write(folder, store + 'Nobody.Asks.dll', fake_dll([('Nobody.Else', OWN)], extra=b'unasked', name='Nobody.Asks'))
+    write(folder, store + 'Nobody.Else.dll', fake_dll(extra=b'only asked by the unasked one', name='Nobody.Else'))
     write(folder, store + 'Module.xml', doc)
     write(folder, store + 'manifest.yaml', '\ufeffAddonId: Store\nPackages: []\n')
     write(folder, store + 'Windows.winmd', 'BSJB')
@@ -448,13 +474,19 @@ def selftest():
 
     try:
         sample = assemblies.read(fake_dll([('Asked', OWN)], ['kernel32.dll']))
-        expect(sample and sample.references == [('Asked', OWN)] and sample.natives == ['kernel32.dll'],
+        expect(sample and sample.name == 'Fake' and sample.version == (1, 0, 0, 0)
+               and sample.references == [('Asked', (1, 0, 0, 0), OWN)] and sample.natives == ['kernel32.dll'],
                'the reader understands a made-up library')
         expect(assemblies.read(b'MZ not really') is None, 'the reader turns down what is not .NET')
 
         make_right_package(folder)
         expect(not problems(), f'a right package passes: {problems()}')
         right = files_of(folder)
+        planned = {os.path.relpath(p, folder).replace(os.sep, '/') for p, _ in prune.plan(folder)}
+        expect('Extensions/Store/System.ValueTuple.dll' not in planned,
+               'a facade newer than .NET Framework 4.7.2 keeps its library')
+        expect('Extensions/Store/OtherVersion.dll' not in planned,
+               'a library of another version than the program\'s stays')
 
         leftovers = add_leftovers(folder)
         found = problems()
@@ -470,8 +502,23 @@ def selftest():
         expect(not os.path.exists(os.path.join(folder, 'runtimes')), 'the folders left empty go away')
         expect(not problems(), f'and it passes again: {problems()}')
 
+        # A library another file of the add-on loads by its file name stays, even if Windows carries it.
+        store = 'Extensions/Store/'
+        write(folder, store + 'System.Collections.dll', fake_dll(name='System.Collections', version=(4, 0, 11, 0),
+                                                               extra=b'loaded by its file name'))
+        write(folder, store + 'ByPath.dll', fake_dll(name='ByPath',
+                                                    extra='System.Collections.dll'.encode('utf-16-le')))
+        write_list(folder)
+        planned = {os.path.relpath(p, folder).replace(os.sep, '/') for p, _ in prune.plan(folder)}
+        expect('Extensions/Store/System.Collections.dll' not in planned,
+               'a library another file loads by its file name stays')
+        for path in ('Extensions/Store/System.Collections.dll', 'Extensions/Store/ByPath.dll'):
+            os.remove(os.path.join(folder, *path.split('/')))
+        write_list(folder)
+        expect(not problems(), f'and it passes after the by-name test: {problems()}')
+
         # A .NET library back in the root fails the check; moving it to lib\ as to_lib.py does makes it pass.
-        write(folder, 'Extra.dll', fake_dll(extra=b'back in the root'))
+        write(folder, 'Extra.dll', fake_dll(extra=b'back in the root', name='Extra'))
         write_list(folder)
         expect(problems() == ['in the root instead of lib\\: Extra.dll'], f'a library in the root: {problems()}')
         to_lib.move(folder)
@@ -526,8 +573,8 @@ def selftest():
             write(earlier, 'Themes/Desktop/Default/Views/Main.xaml', 'x')
             expect(unexplained(folder, earlier) == ['gone for no rule: Themes/Desktop/Default/Views/Main.xaml'],
                    'what no rule takes is not')
-            write(earlier, 'Moved.dll', fake_dll(extra=b'was in the root'))
-            write(folder, 'lib/Moved.dll', fake_dll(extra=b'was in the root'))
+            write(earlier, 'Moved.dll', fake_dll(extra=b'was in the root', name='Moved'))
+            write(folder, 'lib/Moved.dll', fake_dll(extra=b'was in the root', name='Moved'))
             expect(unexplained(folder, earlier) == ['gone for no rule: Themes/Desktop/Default/Views/Main.xaml'],
                    f'a library that moved to lib\\ is explained: {unexplained(folder, earlier)}')
         finally:

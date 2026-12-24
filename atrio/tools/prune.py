@@ -23,6 +23,122 @@ LEFTOVERS = {
     'Playnite.Deps.dll': 'an assembly without any code',
 }
 
+# The assemblies .NET Framework 4.7.2 answers for .NET Standard from its own installation: the Facades folder of its
+# reference assemblies, plus the three System.* libraries there that .NET Standard forwards to as facades, with the
+# assembly version each carries. Windows loads these itself, before looking in an add-on's folder. An add-on that
+# references a version newer than the table keeps its copy.
+FRAMEWORK_FACADES = {
+    'Microsoft.Win32.Primitives': (4, 0, 3, 0),
+    'System.AppContext': (4, 1, 2, 0),
+    'System.Collections': (4, 0, 11, 0),
+    'System.Collections.Concurrent': (4, 0, 11, 0),
+    'System.Collections.NonGeneric': (4, 0, 3, 0),
+    'System.Collections.Specialized': (4, 0, 3, 0),
+    'System.ComponentModel': (4, 0, 1, 0),
+    'System.ComponentModel.Annotations': (4, 0, 10, 0),
+    'System.ComponentModel.EventBasedAsync': (4, 0, 11, 0),
+    'System.ComponentModel.Primitives': (4, 1, 2, 0),
+    'System.ComponentModel.TypeConverter': (4, 1, 2, 0),
+    'System.Console': (4, 0, 2, 0),
+    'System.Data.Common': (4, 2, 0, 0),
+    'System.Diagnostics.Contracts': (4, 0, 1, 0),
+    'System.Diagnostics.Debug': (4, 0, 11, 0),
+    'System.Diagnostics.FileVersionInfo': (4, 0, 2, 0),
+    'System.Diagnostics.Process': (4, 1, 2, 0),
+    'System.Diagnostics.StackTrace': (4, 1, 0, 0),
+    'System.Diagnostics.TextWriterTraceListener': (4, 0, 2, 0),
+    'System.Diagnostics.Tools': (4, 0, 1, 0),
+    'System.Diagnostics.TraceSource': (4, 0, 2, 0),
+    'System.Diagnostics.Tracing': (4, 2, 0, 0),
+    'System.Drawing.Primitives': (4, 0, 2, 0),
+    'System.Dynamic.Runtime': (4, 0, 11, 0),
+    'System.Globalization': (4, 0, 11, 0),
+    'System.Globalization.Calendars': (4, 0, 3, 0),
+    'System.Globalization.Extensions': (4, 1, 0, 0),
+    'System.IO': (4, 1, 2, 0),
+    'System.IO.Compression': (4, 2, 0, 0),
+    'System.IO.Compression.ZipFile': (4, 0, 3, 0),
+    'System.IO.FileSystem': (4, 0, 3, 0),
+    'System.IO.FileSystem.DriveInfo': (4, 0, 2, 0),
+    'System.IO.FileSystem.Primitives': (4, 0, 3, 0),
+    'System.IO.FileSystem.Watcher': (4, 0, 2, 0),
+    'System.IO.IsolatedStorage': (4, 0, 2, 0),
+    'System.IO.MemoryMappedFiles': (4, 0, 2, 0),
+    'System.IO.Pipes': (4, 0, 2, 0),
+    'System.IO.UnmanagedMemoryStream': (4, 0, 3, 0),
+    'System.Linq': (4, 1, 2, 0),
+    'System.Linq.Expressions': (4, 1, 2, 0),
+    'System.Linq.Parallel': (4, 0, 1, 0),
+    'System.Linq.Queryable': (4, 0, 1, 0),
+    'System.Net.Http': (4, 2, 0, 0),
+    'System.Net.Http.Rtc': (4, 0, 0, 0),
+    'System.Net.NameResolution': (4, 0, 2, 0),
+    'System.Net.NetworkInformation': (4, 1, 2, 0),
+    'System.Net.Ping': (4, 0, 2, 0),
+    'System.Net.Primitives': (4, 0, 11, 0),
+    'System.Net.Requests': (4, 0, 11, 0),
+    'System.Net.Security': (4, 0, 2, 0),
+    'System.Net.Sockets': (4, 2, 0, 0),
+    'System.Net.WebHeaderCollection': (4, 0, 1, 0),
+    'System.Net.WebSockets': (4, 0, 2, 0),
+    'System.Net.WebSockets.Client': (4, 0, 2, 0),
+    'System.ObjectModel': (4, 0, 11, 0),
+    'System.Reflection': (4, 1, 2, 0),
+    'System.Reflection.Emit': (4, 0, 0, 0),
+    'System.Reflection.Emit.ILGeneration': (4, 0, 0, 0),
+    'System.Reflection.Emit.Lightweight': (4, 0, 0, 0),
+    'System.Reflection.Extensions': (4, 0, 1, 0),
+    'System.Reflection.Primitives': (4, 0, 1, 0),
+    'System.Resources.Reader': (4, 0, 2, 0),
+    'System.Resources.ResourceManager': (4, 0, 1, 0),
+    'System.Resources.Writer': (4, 0, 2, 0),
+    'System.Runtime': (4, 1, 2, 0),
+    'System.Runtime.CompilerServices.VisualC': (4, 0, 2, 0),
+    'System.Runtime.Extensions': (4, 1, 2, 0),
+    'System.Runtime.Handles': (4, 0, 1, 0),
+    'System.Runtime.InteropServices': (4, 1, 2, 0),
+    'System.Runtime.InteropServices.RuntimeInformation': (4, 0, 2, 0),
+    'System.Runtime.InteropServices.WindowsRuntime': (4, 0, 0, 0),
+    'System.Runtime.Numerics': (4, 0, 1, 0),
+    'System.Runtime.Serialization.Formatters': (4, 0, 2, 0),
+    'System.Runtime.Serialization.Json': (4, 0, 1, 0),
+    'System.Runtime.Serialization.Primitives': (4, 2, 0, 0),
+    'System.Runtime.Serialization.Xml': (4, 1, 3, 0),
+    'System.Security.Claims': (4, 0, 3, 0),
+    'System.Security.Cryptography.Algorithms': (4, 3, 0, 0),
+    'System.Security.Cryptography.Csp': (4, 0, 2, 0),
+    'System.Security.Cryptography.Encoding': (4, 0, 2, 0),
+    'System.Security.Cryptography.Primitives': (4, 0, 2, 0),
+    'System.Security.Cryptography.X509Certificates': (4, 1, 2, 0),
+    'System.Security.Principal': (4, 0, 1, 0),
+    'System.Security.SecureString': (4, 1, 0, 0),
+    'System.ServiceModel.Duplex': (4, 0, 0, 0),
+    'System.ServiceModel.Http': (4, 0, 10, 0),
+    'System.ServiceModel.NetTcp': (4, 0, 0, 0),
+    'System.ServiceModel.Primitives': (4, 0, 0, 0),
+    'System.ServiceModel.Security': (4, 0, 0, 0),
+    'System.Text.Encoding': (4, 0, 11, 0),
+    'System.Text.Encoding.Extensions': (4, 0, 11, 0),
+    'System.Text.RegularExpressions': (4, 1, 1, 0),
+    'System.Threading': (4, 0, 11, 0),
+    'System.Threading.Overlapped': (4, 1, 0, 0),
+    'System.Threading.Tasks': (4, 0, 11, 0),
+    'System.Threading.Tasks.Parallel': (4, 0, 1, 0),
+    'System.Threading.Thread': (4, 0, 2, 0),
+    'System.Threading.ThreadPool': (4, 0, 12, 0),
+    'System.Threading.Timer': (4, 0, 1, 0),
+    'System.ValueTuple': (4, 0, 2, 0),
+    'System.Xml.ReaderWriter': (4, 1, 1, 0),
+    'System.Xml.XDocument': (4, 0, 11, 0),
+    'System.Xml.XPath': (4, 0, 3, 0),
+    'System.Xml.XPath.XDocument': (4, 1, 0, 0),
+    'System.Xml.XmlDocument': (4, 0, 3, 0),
+    'System.Xml.XmlSerializer': (4, 0, 11, 0),
+    'netstandard': (2, 0, 0, 0),
+}
+# Assembly names compare without capitals, as Windows does.
+FRAMEWORK_FACADES = {name.lower(): version for name, version in FRAMEWORK_FACADES.items()}
+
 # Windows describes its own API under System32\WinMetadata, and that is what .NET binds to. build.ps1 already leaves
 # the copy of the program folder out; Xbox brings another one.
 WINDOWS_METADATA = 'Windows.winmd'
@@ -139,7 +255,7 @@ def _program(folder):
             if path.lower().endswith(('.dll', '.exe')):
                 assembly = assemblies.read_file(path)
                 if assembly:
-                    referenced |= {name.lower() + '.dll' for name, _ in assembly.references}
+                    referenced |= {name.lower() + '.dll' for name, _, _ in assembly.references}
     for name in LEFTOVERS:
         path = os.path.join(folder, name)
         if os.path.isfile(path) and name.lower() not in referenced:
@@ -175,7 +291,7 @@ def _unasked(addon, shared):
         assembly = assemblies.read(data)
         asked = set()
         if assembly:
-            asked = {name.lower() + '.dll' for name, _ in assembly.references}
+            asked = {name.lower() + '.dll' for name, _, _ in assembly.references}
             asked |= {n.lower() for n in assembly.natives} | {n.lower() + '.dll' for n in assembly.natives}
         for low, path in libraries.items():
             if low not in needed and (low in asked or names_library(data, low[:-4])):
@@ -200,6 +316,44 @@ def _repeated(addon, root_hashes):
     contents = {low: _bytes(path).lower() for low, path in own.items()}
     return [path for low, path in same.items()
             if not any(other != low and low.encode('utf-16-le') in data for other, data in contents.items())]
+
+
+def _provided_elsewhere(addon, shared_versions):
+    """(path, rule) of the .NET libraries of an add-on that the program already provides with the version the add-on
+    looks for: the ones .NET Framework 4.7.2 carries in Windows, and the ones in the program folder (lib\\ in the
+    built package, which the .config files probe). A reference to a newer version than the one Windows carries keeps
+    the add-on's copy; so does a library the program has in another version, and another file of the add-on that
+    loads it by its file name."""
+    own = {n.lower(): os.path.join(addon, n) for n in os.listdir(addon) if n.lower().endswith('.dll')}
+    info = {}
+    for low, path in own.items():
+        assembly = assemblies.read_file(path)
+        if assembly and assembly.name:
+            info[low] = (path, assembly)
+    if not info:
+        return []
+    contents = {low: _bytes(path).lower() for low, path in own.items()}
+    asked = {}
+    for _, assembly in info.values():
+        for name, version, _ in assembly.references:
+            low_name = name.lower()
+            if version > asked.get(low_name, (0, 0, 0, 0)):
+                asked[low_name] = version
+    found = []
+    for low, (path, assembly) in sorted(info.items()):
+        if any(other != low and low.encode('utf-16-le') in data for other, data in contents.items()):
+            continue
+        name = assembly.name.lower()
+        version = assembly.version
+        wanted = asked.get(name, (0, 0, 0, 0))
+        framework = FRAMEWORK_FACADES.get(name)
+        if framework and version <= framework and wanted <= framework:
+            found.append((path, 'libraries .NET Framework 4.7.2 provides'))
+            continue
+        provided = shared_versions.get(name)
+        if provided and version == provided and wanted <= provided:
+            found.append((path, 'libraries the program already has'))
+    return found
 
 
 def _texts(addon, offered):
@@ -250,6 +404,12 @@ def plan(folder):
     if os.path.isdir(lib):
         shared.update({n.lower(): os.path.join(lib, n) for n in os.listdir(lib) if n.lower().endswith('.dll')})
     root_hashes = {name: _hash(path) for name, path in shared.items()}
+    shared_versions = {}
+    for path in shared.values():
+        assembly = assemblies.read_file(path)
+        if assembly and assembly.name:
+            name = assembly.name.lower()
+            shared_versions[name] = max(shared_versions.get(name, (0, 0, 0, 0)), assembly.version)
 
     for path in _files(folder):
         low = path.lower()
@@ -269,6 +429,8 @@ def plan(folder):
                 found[path] = 'Windows metadata'
         for path in _repeated(addon, root_hashes):
             found.setdefault(path, 'libraries repeated from the program folder')
+        for path, rule in _provided_elsewhere(addon, shared_versions):
+            found.setdefault(path, rule)
         for path in _unasked(addon, shared):
             found.setdefault(path, 'libraries their add-on does not ask for')
         for path, rule in _texts(addon, offered):

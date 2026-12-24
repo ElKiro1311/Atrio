@@ -1,6 +1,6 @@
-"""Reads what a .NET file says about itself: whether it is .NET at all, and which assemblies and native libraries it asks
-for. Only the tables needed for that are walked (ECMA-335, II.22 and II.24); nothing is loaded or run.
-"""
+"""Reads what a .NET file says about itself: its name and version, whether it is .NET at all, and which assemblies
+(with their versions) and native libraries it asks for. Only the tables needed for that are walked (ECMA-335, II.22
+and II.24); nothing is loaded or run."""
 import struct
 
 # Columns of each table up to AssemblyRef (0x23). A number is that many bytes; 'S', 'G' and 'B' are indexes into the
@@ -59,10 +59,13 @@ _TABLES = {
 
 
 class Assembly:
-    """What one .NET file asks for. references: (name, public key token or '') of each referenced assembly; natives:
-    the libraries it imports functions from."""
+    """What one .NET file says about itself and what it asks for. name and version are its own assembly name and
+    version tuple; references: (name, version tuple, public key token or '') of each referenced assembly; natives: the
+    libraries it imports functions from."""
 
-    def __init__(self, references, natives):
+    def __init__(self, name, version, references, natives):
+        self.name = name
+        self.version = version
         self.references = references
         self.natives = natives
 
@@ -168,6 +171,11 @@ def _read(data):
                 at += size
             yield row
 
-    references = [(text(row[6]), blob(row[5]).hex()) for row in cells(0x23)]
+    own = next(cells(0x20), None)
+    if own is None:
+        return None
+    version = (own[1], own[2], own[3], own[4])
+    name = text(own[7])
+    references = [(text(row[6]), (row[0], row[1], row[2], row[3]), blob(row[5]).hex()) for row in cells(0x23)]
     natives = [text(row[0]) for row in cells(0x1A)]
-    return Assembly(references, natives)
+    return Assembly(name, version, references, natives)
