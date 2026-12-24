@@ -66,9 +66,14 @@ namespace Playnite.DesktopApp.Atrio
         {
             var folder = DataFolderOverride ?? DataFolder;
             var acceptLanguage = LinkBrowsers.GetAcceptLanguage(language);
+            BrowserCaches.Clean(Path.Combine(folder, "EBWebView", "Default"), DateTime.UtcNow);
             CoreWebView2EnvironmentOptions options(bool extensions)
             {
-                var created = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = extensions };
+                var created = new CoreWebView2EnvironmentOptions
+                {
+                    AreBrowserExtensionsEnabled = extensions,
+                    AdditionalBrowserArguments = "--disk-cache-size=" + BrowserCaches.EdgePageCacheBytes
+                };
                 if (acceptLanguage != null)
                 {
                     created.Language = acceptLanguage.Split(',')[0];

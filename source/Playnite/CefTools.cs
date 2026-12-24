@@ -20,6 +20,7 @@ namespace Playnite
         public static void ConfigureCef(bool traceLogsEnabled)
         {
             FileSystem.CreateDirectory(PlaynitePaths.BrowserCachePath);
+            Atrio.BrowserCaches.Clean(Path.Combine(PlaynitePaths.BrowserCachePath, "Default"), DateTime.UtcNow, pagesToo: true);
             var settings = new CefSettings();
             settings.WindowlessRenderingEnabled = true;
 
