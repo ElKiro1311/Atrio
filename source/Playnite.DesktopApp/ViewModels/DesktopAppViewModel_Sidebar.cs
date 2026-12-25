@@ -1,4 +1,5 @@
-﻿using Playnite.Common;
+﻿using Playnite.Atrio;
+using Playnite.Common;
 using Playnite.Database;
 using Playnite.Extensions.Markup;
 using Playnite.SDK;
@@ -84,14 +85,6 @@ namespace Playnite.DesktopApp.ViewModels
                     return;
                 }
 
-                if (selected != value && value == false)
-                {
-                    if (SideItem.Closed != null)
-                    {
-                        SideItem.Closed();
-                    }
-                }
-
                 selected = value;
                 OnPropertyChanged();
             }
@@ -112,11 +105,6 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void Activation(object arg)
         {
-            if (Selected)
-            {
-                return;
-            }
-
             if (SideItem.Type == SiderbarItemType.Button)
             {
                 try
@@ -130,29 +118,15 @@ namespace Playnite.DesktopApp.ViewModels
             }
             else
             {
-                Control view = null;
-                if (SideItem.Opened != null)
-                {
-                    view = SideItem.Opened();
-                    if (view == null)
-                    {
-                        return;
-                    }
-                }
-
-                model.SidebarItems.ForEach(a =>
-                {
-                    if (a.Selected)
-                    {
-                        a.Selected = false;
-                    }
-                });
-
-                Selected = true;
-                model.ActiveView = view;
-                model.UpdateAmbient();
-                Controls.PageTransition.Play(view);
+                // A click: the tab is marked in the act and the page opens once that is painted.
+                model.Tabs.Request(this);
             }
+        }
+
+        /// <summary>The switch from code: the page is in place when this returns, as the callers count on.</summary>
+        internal void ActivateNow()
+        {
+            model.Tabs.SwitchNow(this);
         }
     }
 
@@ -231,6 +205,51 @@ namespace Playnite.DesktopApp.ViewModels
             }
         }
 
+        // What a page without Opened puts on screen: nothing, which is not the same as an Opened that returns no page.
+        private static readonly object noView = new object();
+        private TabSwitchCoordinator tabs;
+
+        /// <summary>What is marked on the row of tabs, what opens and when.</summary>
+        internal TabSwitchCoordinator Tabs => tabs ?? (tabs = CreateTabs());
+
+        private TabSwitchCoordinator CreateTabs()
+        {
+            var switches = new TabSwitchCoordinator(
+                id =>
+                {
+                    var item = ((SidebarWrapperItem)id).SideItem;
+                    return item.Opened == null ? noView : item.Opened();
+                },
+                id => ((SidebarWrapperItem)id).SideItem.Closed?.Invoke(),
+                (id, view) =>
+                {
+                    Controls.PageTransition.Prepare(view as Control);
+                    ActiveView = view as Control;
+                    UpdateAmbient();
+                },
+                action => TabSwitchCoordinator.AfterPaint(Application.Current.Dispatcher, action));
+            switches.SelectedChanged += MarkTab;
+            switches.Placed += (id, view) => Controls.PageTransition.Play(view as Control);
+            return switches;
+        }
+
+        private void MarkTab(object tab)
+        {
+            SidebarItems.ForEach(a =>
+            {
+                if (a != tab && a.Selected)
+                {
+                    a.Selected = false;
+                }
+            });
+
+            // Apart, because the first page opens before the row has its items.
+            if (tab is SidebarWrapperItem marked)
+            {
+                marked.Selected = true;
+            }
+        }
+
         private SidebarWrapperItem storesSidebarItem;
         private SidebarWrapperItem downloadsSidebarItem;
         private SidebarWrapperItem wishlistSidebarItem;
@@ -243,7 +262,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         public void SwitchToWishlistView()
         {
-            wishlistSidebarItem?.Command.Execute(null);
+            wishlistSidebarItem?.ActivateNow();
         }
 
         /// <summary>What the list of wishes and the install queue have to tell, as notices of Atrio.</summary>
@@ -281,12 +300,12 @@ namespace Playnite.DesktopApp.ViewModels
 
         public void SwitchToStoresView()
         {
-            storesSidebarItem?.Command.Execute(null);
+            storesSidebarItem?.ActivateNow();
         }
 
         public void SwitchToDownloadsView()
         {
-            downloadsSidebarItem?.Command.Execute(null);
+            downloadsSidebarItem?.ActivateNow();
         }
 
         /// <summary>
@@ -503,7 +522,7 @@ namespace Playnite.DesktopApp.ViewModels
                 PlaceAtBottom = true
             }, this));
 
-            sideItems[0].Command.Execute(null);
+            sideItems[0].ActivateNow();
             SidebarItems.AddRange(sideItems);
         }
 

@@ -1459,7 +1459,7 @@ namespace Playnite.DesktopApp.ViewModels
             }
 
             browserItem.SideItem.Visible = true;
-            browserItem.Command.Execute(null);
+            browserItem.ActivateNow();
             BrowserModel.Open(url);
             if (Window?.Window?.WindowState == WindowState.Minimized || Window?.Window?.IsVisible == false)
             {
@@ -1474,7 +1474,7 @@ namespace Playnite.DesktopApp.ViewModels
         {
             if (itemBeforeBrowser != null)
             {
-                itemBeforeBrowser.Command.Execute(null);
+                itemBeforeBrowser.ActivateNow();
             }
             else
             {
@@ -1486,7 +1486,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         public void SwitchToLibraryView()
         {
-            SidebarItems.First(a => a.SideItem is MainSidebarViewItem item && item.AppView == ApplicationView.Library).Command.Execute(null);
+            SidebarItems.First(a => a.SideItem is MainSidebarViewItem item && item.AppView == ApplicationView.Library).ActivateNow();
         }
 
         internal void ProcessUriRequest(PlayniteUriEventArgs args)

@@ -10,6 +10,9 @@ atrio\tools\build.ps1 -Bench -Output output\Bench
 # which functions the processor time goes. About an hour.
 atrio\tests\performance\measure.ps1 -App output\Bench -Data <test data> -Work <scratch folder> -Label before
 
+# Measure only the row of tabs: from the library to each tab and back, four rounds, with a mark per change.
+atrio\tests\performance\measure.ps1 -App output\Bench -Data <test data> -Work <scratch folder> -Label tabs -Scenario tabs -Processors 4
+
 # Compare two measurements (only what differs by more than 10 % and more than the noise floor is flagged):
 atrio\tests\performance\measure.ps1 -Compare <scratch>\results\before.json <scratch>\results\after.json
 
@@ -30,6 +33,15 @@ and a proxy that goes nowhere. It is closed by closing the job it was started in
 The scenario: start and show the whole library; wheel to the bottom of it and back; open one game, then eight more;
 search by typing; filter; open a game again and change between list, grid and details in the library view; a short
 wheel over all games; two minutes without touching anything.
+
+With `-Scenario tabs` the tour is only the row of tabs: from the library (`barra`, which the bench already knows)
+to Tiendas, Descargas, Deseos, Logros, Estadísticas and Temas, and back to Biblioteca, four rounds. Every change
+carries a mark — `tab_<tab>_first` for the first visit to a tab, `tab_<tab>_r<round>` for rounds two to four, and
+`tab_lib_<tab>_r<round>` for each return to the library — so the first visit is counted apart from the ones after.
+The warm-up does one round first. The usual scenario doesn't change, and `-SelfTest` checks the marks of both.
+On the hidden desktop the frames carry false gaps of up to 100 ms, so for tab changes the figures that count are
+processor time (above all `cpu_thread_ui_ms`, the thread that draws) and the order of the marks, not the clock;
+the real pace of a 240 Hz screen can't be seen there.
 
 | figure | what it is |
 |---|---|

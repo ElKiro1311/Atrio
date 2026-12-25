@@ -1,30 +1,27 @@
-using System;
+using Playnite.Atrio;
 using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace Playnite.DesktopApp.Controls
 {
     /// <summary>
-    /// Pages fade in rising a few pixels when the user moves between them.
+    /// Pages fade in rising a few pixels when the user moves between them (see <see cref="PageFade"/>).
+    /// The browser never fades: it is a window of its own inside the page.
     /// </summary>
     public static class PageTransition
     {
-        private const double Offset = 12;
-        private static readonly Duration duration = new Duration(TimeSpan.FromMilliseconds(220));
+        /// <summary>Before the page is put on screen.</summary>
+        public static void Prepare(FrameworkElement view)
+        {
+            if (!(view is Views.BrowserView))
+            {
+                PageFade.Prepare(view);
+            }
+        }
 
+        /// <summary>After the page is put on screen.</summary>
         public static void Play(FrameworkElement view)
         {
-            if (view == null)
-            {
-                return;
-            }
-
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var translate = new TranslateTransform(0, Offset);
-            view.RenderTransform = translate;
-            view.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
-            translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Offset, 0, duration) { EasingFunction = ease });
+            PageFade.Play(view);
         }
     }
 }

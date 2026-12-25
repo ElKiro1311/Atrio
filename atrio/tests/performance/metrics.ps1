@@ -5,6 +5,19 @@
 # The parts of the scenario, in order. Each one ends at the mark with its name; it starts where the previous one ended.
 $PhaseNames = @('open', 'walk', 'card_first', 'card_next', 'card_back', 'search', 'filter', 'game_view', 'view', 'wheel', 'idle')
 
+# The parts of the tabs scenario (-Scenario tabs), in order: from the library to each tab of the row and back,
+# four rounds. The first visit to a tab is its own figure (tab_<tab>_first); the returns to the library are
+# tab_lib_<tab>_r<round>. The tab slugs are the short names of Tiendas, Descargas, Deseos, Logros,
+# Estadísticas and Temas.
+$TabSlugs = @('tiendas', 'descargas', 'deseos', 'logros', 'estadisticas', 'temas')
+$TabPhaseNames = @('open')
+foreach ($round in 1..4) {
+    foreach ($slug in $TabSlugs) {
+        $TabPhaseNames += $(if ($round -eq 1) { "tab_${slug}_first" } else { "tab_${slug}_r$round" })
+        $TabPhaseNames += "tab_lib_${slug}_r$round"
+    }
+}
+
 # The marks where memory is reported, and the name it gets.
 $MemoryMarks = [ordered]@{ 'open' = 'open'; 'walk' = 'after_walk'; 'idle' = 'after_idle' }
 
@@ -61,14 +74,14 @@ function Add-Memory($Metrics, $Mark, [string]$Name) {
     $Metrics["memory.$Name.processes"] = @($Mark.procs).Count
 }
 
-# The figures of one run, from its raw samples.
-function Get-RunMetrics($Run) {
+# The figures of one run, from its raw samples. $Phases are the marks of the scenario that ran, in order.
+function Get-RunMetrics($Run, [string[]]$Phases = $PhaseNames) {
     $metrics = [ordered]@{}
     $marks = @{}
     foreach ($mark in $Run.marks) { $marks[$mark.name] = $mark }
 
     $previous = $null
-    foreach ($phase in $PhaseNames) {
+    foreach ($phase in $Phases) {
         if (-not $marks.ContainsKey($phase)) { continue }
         $mark = $marks[$phase]
         $cpu = [double]$mark.cpu100ns
@@ -138,7 +151,7 @@ function Get-RunMetrics($Run) {
 
     # What the runtime's events say (absent when the user may not open an event session).
     if ($Run.events) {
-        foreach ($phase in $PhaseNames) {
+        foreach ($phase in $Phases) {
             $data = $Run.events | Where-Object { $_.phase -eq $phase } | Select-Object -First 1
             if (-not $data) { continue }
             foreach ($name in 'gc_count', 'gc_gen2', 'gc_ms', 'jit_methods', 'jit_ms', 'assemblies', 'exceptions') {
@@ -292,7 +305,8 @@ function Add-Group($Costs, [string]$Property, [string]$Title) {
 # The sampled processor time of the main process: by kind of work and by owner for each part, then the dearest functions.
 function Format-Profile($Costs) {
     $lines = @()
-    foreach ($phase in $PhaseNames) {
+    # The phases of whichever scenario ran, in the order the costs carry them.
+    foreach ($phase in @($Costs | ForEach-Object { $_.phase } | Select-Object -Unique)) {
         $mine = @($Costs | Where-Object { $_.phase -eq $phase })
         if ($mine.Count -eq 0) { continue }
         $total = ($mine | Measure-Object ms -Sum).Sum

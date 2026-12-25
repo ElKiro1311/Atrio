@@ -1,0 +1,158 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+
+namespace Playnite.Atrio
+{
+    /// <summary>
+    /// A page fades in rising a few pixels, and only once it is placed: <see cref="Prepare"/> holds it invisible
+    /// from before it goes on screen and <see cref="Play"/> starts the fade after its layout, outside of the pass
+    /// that draws it for the first time. Started inside that pass, the clock of the animation would run while a
+    /// heavy page is still being placed, and the page would show up all at once. While the fade runs, the frames
+    /// follow the pace of the screen; when it ends, the page is left with no animation and no transform.
+    /// </summary>
+    public static class PageFade
+    {
+        private const double Offset = 12;
+        private static readonly TimeSpan duration = TimeSpan.FromMilliseconds(220);
+
+        // A page nobody places (the window is not being laid out) is not left invisible for longer than this.
+        private static readonly TimeSpan patience = TimeSpan.FromSeconds(1);
+
+        private sealed class State
+        {
+            public int Generation;
+            public TranslateTransform Raise;
+            public bool Fading;
+        }
+
+        private static readonly ConditionalWeakTable<FrameworkElement, State> states =
+            new ConditionalWeakTable<FrameworkElement, State>();
+
+        /// <summary>Holds the page invisible and a few pixels low, from before it is put on screen.</summary>
+        public static void Prepare(FrameworkElement view)
+        {
+            if (view == null)
+            {
+                return;
+            }
+
+            var state = states.GetOrCreateValue(view);
+            state.Generation++;
+            StopAnimations(view, state);
+            state.Raise = new TranslateTransform(0, Offset);
+
+            // Current values leave the styles and bindings of the page alone: invalidating brings them back.
+            view.SetCurrentValue(UIElement.OpacityProperty, 0d);
+            view.SetCurrentValue(UIElement.RenderTransformProperty, state.Raise);
+        }
+
+        /// <summary>Starts the fade of a prepared page as soon as it has been placed and laid out.</summary>
+        public static void Play(FrameworkElement view)
+        {
+            if (view == null || !states.TryGetValue(view, out var state) || state.Raise == null)
+            {
+                return;
+            }
+
+            var generation = state.Generation;
+            var waiting = true;
+            DispatcherTimer timer = null;
+            EventHandler laidOut = null;
+
+            void Go()
+            {
+                if (!waiting)
+                {
+                    return;
+                }
+
+                waiting = false;
+                timer.Stop();
+                view.LayoutUpdated -= laidOut;
+                if (state.Generation != generation)
+                {
+                    return;
+                }
+
+                if (IsPlaced(view))
+                {
+                    Start(view, state, generation);
+                }
+                else
+                {
+                    Finish(view, state, generation);
+                }
+            }
+
+            // Loaded goes after the render pass under way and after the Loaded handlers of the page.
+            void GoAfterRender() => view.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Go));
+
+            laidOut = (_, __) =>
+            {
+                if (IsPlaced(view))
+                {
+                    view.LayoutUpdated -= laidOut;
+                    GoAfterRender();
+                }
+            };
+
+            timer = new DispatcherTimer(patience, DispatcherPriority.Background, (_, __) => Go(), view.Dispatcher);
+            if (IsPlaced(view))
+            {
+                // The same page was already on screen: no layout is going to come.
+                GoAfterRender();
+            }
+            else
+            {
+                view.LayoutUpdated += laidOut;
+            }
+        }
+
+        private static bool IsPlaced(FrameworkElement view)
+        {
+            return VisualTreeHelper.GetParent(view) != null && view.IsMeasureValid && view.IsArrangeValid;
+        }
+
+        private static void Start(FrameworkElement view, State state, int generation)
+        {
+            state.Fading = true;
+            FramePacer.Current.KeepFor(duration + TimeSpan.FromMilliseconds(50));
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var fade = new DoubleAnimation(0, 1, duration) { EasingFunction = ease };
+            fade.Completed += (_, __) => Finish(view, state, generation);
+            view.BeginAnimation(UIElement.OpacityProperty, fade);
+            state.Raise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Offset, 0, duration) { EasingFunction = ease });
+        }
+
+        private static void Finish(FrameworkElement view, State state, int generation)
+        {
+            // A newer change may have taken this page over: its own fade owns it now.
+            if (state.Generation != generation)
+            {
+                return;
+            }
+
+            StopAnimations(view, state);
+            state.Raise = null;
+            view.InvalidateProperty(UIElement.OpacityProperty);
+            view.InvalidateProperty(UIElement.RenderTransformProperty);
+        }
+
+        private static void StopAnimations(FrameworkElement view, State state)
+        {
+            if (!state.Fading)
+            {
+                return;
+            }
+
+            state.Fading = false;
+            view.BeginAnimation(UIElement.OpacityProperty, null);
+            state.Raise.BeginAnimation(TranslateTransform.YProperty, null);
+        }
+    }
+}

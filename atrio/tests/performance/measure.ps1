@@ -1,6 +1,7 @@
 # Measures where Atrio spends processor time and memory, the same way every time. See README.md.
 #
 #   measure.ps1 -App <bench build folder> -Data <test data folder> -Work <scratch folder> [-Label name] [-Resume]
+#   measure.ps1 -App <bench build folder> -Data <test data folder> -Work <scratch folder> -Scenario tabs [...]
 #   measure.ps1 -Compare before.json after.json
 #   measure.ps1 -SelfTest
 #
@@ -23,6 +24,8 @@ param(
     [int]$Notches = 340,
     [int]$NotchPause = 30,
     [string]$StoreToFilter = 'Steam',
+    # Which tour the bench follows: 'full' (the usual one) or 'tabs' (the row of tabs, four rounds).
+    [string]$Scenario = 'full',
     # Lets Atrio reach the network: its settings get a proxy that goes nowhere otherwise.
     [switch]$Online,
     # Logical processors Atrio and the script may use: the same number gives comparable figures.
@@ -111,7 +114,26 @@ function Get-Scenario([string]$Kind, [int]$Idle = $IdleSeconds) {
     if ($Kind -eq 'warmup') { foreach ($command in 'filtro', 'tienda Todas', 'instalados no') { Add-Step $command } }
     Add-Step 'espera 6000'
     Add-Step 'espera 3000' 'open'
-    if ($Kind -ne 'start') {
+    if ($Kind -in 'tabs', 'tabs-warmup') {
+        # From the library to each tab of the row and back, waiting for the page to settle after every change.
+        # Four rounds are counted; the warm-up does one round, so the counted rounds find everything already seen once.
+        # The accent is written by its code: Windows PowerShell reads a script without BOM as ANSI.
+        $tabs = @(@('Tiendas', 'tiendas'), @('Descargas', 'descargas'), @('Deseos', 'deseos'),
+            @('Logros', 'logros'), @("Estad$([char]0x00ED)sticas", 'estadisticas'), @('Temas', 'temas'))
+        $rounds = if ($Kind -eq 'tabs') { 4 } else { 1 }
+        for ($round = 1; $round -le $rounds; $round++) {
+            foreach ($tab in $tabs) {
+                $visit = if ($round -eq 1) { "tab_$($tab[1])_first" } else { "tab_$($tab[1])_r$round" }
+                Add-Step "barra $($tab[0])"
+                Add-Step 'espera 900'
+                Add-Step 'espera 600' $visit
+                Add-Step 'barra Biblioteca'
+                Add-Step 'espera 900'
+                Add-Step 'espera 600' "tab_lib_$($tab[1])_r$round"
+            }
+        }
+    }
+    elseif ($Kind -ne 'start') {
         # Writes down how many games are listed.
         Add-Step 'estado'
         Add-Step "deslizar $Notches $NotchPause 2"
@@ -453,6 +475,10 @@ if ($SelfTest) {
 
 # ---------------------------------------------------------------------------------------------------------------- measure
 
+if ($Scenario -notin 'full', 'tabs') { throw "Unknown -Scenario '$Scenario' (it takes 'full' or 'tabs')" }
+$scenarioKind = if ($Scenario -eq 'tabs') { 'tabs' } else { 'full' }
+$activePhases = if ($Scenario -eq 'tabs') { $TabPhaseNames } else { $PhaseNames }
+
 if (-not $App -or -not $Data -or -not $Work) { throw 'Usage: measure.ps1 -App <bench build> -Data <test data> -Work <scratch folder> (see README.md)' }
 if ([IntPtr]::Size -ne 8) { throw 'Run it with the 64-bit PowerShell' }
 $App = (Resolve-Path $App).Path.TrimEnd('\')
@@ -497,11 +523,11 @@ Set-LibraryPath $dataCopy
 if (-not $Online) { Disable-Network $appCopy }
 $exe = Join-Path $appCopy 'Atrio.exe'
 
-$full = Get-Scenario 'full'
+$full = Get-Scenario $scenarioKind
 $start = Get-Scenario 'start'
 # A first time through that isn't counted leaves the caches, the profile and the view as in daily use.
 Write-Output 'warming up...'
-[void](Invoke-Run (Join-Path $results 'warmup') $exe $dataCopy (Get-Scenario 'warmup' 5) $false)
+[void](Invoke-Run (Join-Path $results 'warmup') $exe $dataCopy (Get-Scenario $(if ($Scenario -eq 'tabs') { 'tabs-warmup' } else { 'warmup' }) 5) $false)
 
 $retries = 0
 # One counted run. It is done again, once, if the bench logs an error.
@@ -510,7 +536,7 @@ function Invoke-Counted([int]$Number, [bool]$Again = $false) {
     $saved = Join-Path $folder 'raw.json'
     if ($Resume -and -not $Again -and (Test-Path $saved)) {
         Write-Host '  kept from before'
-        return (Get-RunMetrics (Read-Json $saved))
+        return (Get-RunMetrics (Read-Json $saved) $activePhases)
     }
 
     $raw = Invoke-Run $folder $exe $dataCopy $full $true
@@ -523,7 +549,7 @@ function Invoke-Counted([int]$Number, [bool]$Again = $false) {
 
     Save-Text (Join-Path $folder 'raw.json') ($raw | ConvertTo-Json -Depth 8 -Compress)
     # Read back, so that the figures come from the same text the sums can be redone from.
-    $metrics = Get-RunMetrics (Read-Json (Join-Path $folder 'raw.json'))
+    $metrics = Get-RunMetrics (Read-Json (Join-Path $folder 'raw.json')) $activePhases
     if (-not $raw.events) { Write-Host '  no runtime events (not allowed to open an event session): no collection or compiler figures' }
     Write-Host "  open $($metrics['open.cpu_ms']) ms, walk $($metrics['walk.cpu_ms']) ms, idle $($metrics['idle.cpu_ms']) ms of processor; PC busy $($metrics['pc.busy_percent']) % (not Atrio: $($metrics['pc.others_percent']) %)"
     return $metrics
@@ -573,7 +599,7 @@ for ($i = 1; $i -le $ProfileRuns; $i++) {
     }
 
     # Less time idle than in the counted runs, but enough to see what runs when nothing is touched.
-    $raw = Invoke-Run (Join-Path $results "profile$i") $exe $dataCopy (Get-Scenario 'full' ([Math]::Min(30, $IdleSeconds))) $true $true
+    $raw = Invoke-Run (Join-Path $results "profile$i") $exe $dataCopy (Get-Scenario $scenarioKind ([Math]::Min(30, $IdleSeconds))) $true $true
     if (-not $raw.profile) { Write-Output '  no runtime events: functions can''t be named'; break }
     Save-Text (Join-Path $results "profile$i\profile.json") (ConvertTo-Json @($raw.profile) -Depth 4 -Compress)
     $profiles += , $raw.profile
@@ -593,7 +619,7 @@ if ($fileMetrics.Count -gt 0) {
 }
 
 $info = [ordered]@{
-    label = $Label; date = [DateTime]::Now.ToString('yyyy-MM-dd HH:mm'); runs = $Runs; fileRuns = $FileRuns; idleSeconds = $IdleSeconds
+    label = $Label; scenario = $Scenario; date = [DateTime]::Now.ToString('yyyy-MM-dd HH:mm'); runs = $Runs; fileRuns = $FileRuns; idleSeconds = $IdleSeconds
     window = "${Width}x${Height}"; notches = $Notches; runsRepeated = $retries; runsDiscarded = $discarded.Count
     version = (Get-Item $exe).VersionInfo.ProductVersion
     processors = $taken; affinity = [long](Get-Process -Id $PID).ProcessorAffinity; priority = "$((Get-Process -Id $PID).PriorityClass)"

@@ -99,6 +99,32 @@ function Invoke-SelfTest {
 
     Assert-Equal 'the start is the third line' (@(Get-Scenario 'start')[2].mark) 'open'
 
+    # The tabs scenario: every change carries a mark, in the order of $TabPhaseNames, and the first visit to each
+    # tab is counted apart from the follows (rounds 2 to 4). The warm-up does one round only.
+    $tabMarks = @(Get-Scenario 'tabs' | Where-Object { $_.mark } | ForEach-Object { $_.mark })
+    Assert-Equal 'marks of the tabs scenario' ($tabMarks -join ' ') ($TabPhaseNames -join ' ')
+    Assert-Equal 'first visits counted apart' @($tabMarks | Where-Object { $_ -like '*_first' }).Count 6
+    Assert-Equal 'changes in four rounds' @(Get-Scenario 'tabs' | Where-Object { $_.command -like 'barra *' }).Count 48
+    Assert-Equal 'changes in the tabs warm-up' @(Get-Scenario 'tabs-warmup' | Where-Object { $_.command -like 'barra *' }).Count 12
+    Assert-Equal 'the usual scenario is unchanged' @(Get-Scenario 'full' | Where-Object { $_.command -like 'barra *' }).Count 0
+
+    function New-TabMark($Name, $CpuMs) {
+        $thread = [pscustomobject]@{ id = 5; start = 1; ms = $CpuMs; kind = 'ui' }
+        $process = [pscustomobject]@{ pid = 1; main = $true; cpu = $CpuMs; private = 0; working = 0; managed = 0; threads = @($thread) }
+        return [pscustomobject]@{ name = $Name; cpu100ns = $CpuMs * 10000; readBytes = 0; processes = 1; procs = @($process) }
+    }
+
+    # The titles asked for are the ones on the row, accents included, however PowerShell reads this folder.
+    $asked = @(Get-Scenario 'tabs-warmup' | Where-Object { $_.command -like 'barra *' } | ForEach-Object { $_.command.Substring(6) })
+    $titles = 'Tiendas', 'Descargas', 'Deseos', 'Logros', "Estad$([char]0x00ED)sticas", 'Temas'
+    Assert-Equal 'tabs asked for, each with the way back' ($asked -join '|') (($titles | ForEach-Object { $_; 'Biblioteca' }) -join '|')
+
+    $tabRun = [pscustomobject]@{ marks = @((New-TabMark 'open' 1000), (New-TabMark 'tab_tiendas_first' 1700), (New-TabMark 'tab_lib_tiendas_r1' 2000)) }
+    $tabMetrics = Get-RunMetrics $tabRun $TabPhaseNames
+    Assert-Equal 'first visit of a tab' $tabMetrics['tab_tiendas_first.cpu_ms'] 700
+    Assert-Equal 'back to the library' $tabMetrics['tab_lib_tiendas_r1.cpu_ms'] 300
+    Assert-Equal 'back to the library on the drawing thread' $tabMetrics['tab_lib_tiendas_r1.cpu_thread_ui_ms'] 300
+
     $scrolls = @(Get-Scrolls @(
             '10:00:01 deslizar baja (nuevo): 0 -> 43777 px, 174 fps, hueco mediana 4.1; fotogramas con movimiento 1168, salto mediano 19 px',
             '10:00:02 deslizar sube (visto): 43777 -> 0 px, 188 fps, hueco mediana 4.1; fotogramas con movimiento 1270, salto mediano 19 px',
