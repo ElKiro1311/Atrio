@@ -243,14 +243,44 @@ namespace System.Drawing.Imaging
 
         public static BitmapSource BitmapFromStreamImageMagick(Stream stream, BitmapLoadProperties loadProperties = null)
         {
-            // It doesn't look look we can decode images from ImageMagick at specific size for speed and memory gains.
-            // So loadProperties are ignored for now.
-            // https://github.com/dlemstra/Magick.NET/discussions/1824#discussioncomment-12810888
-            //var info = new MagickImageInfo(stream);
-
+            // The new formats are decoded by ImageMagick; when a size is asked for, it is scaled here, because
+            // bringing the whole picture up and shrinking it later is what made these formats expensive.
             stream.Seek(0, SeekOrigin.Begin);
             using (var mImage = new MagickImage(stream))
             {
+                if (loadProperties != null && loadProperties.Scaling != ImageLoadScaling.None)
+                {
+                    var overWidth = loadProperties.MaxDecodePixelWidth > 0 && mImage.Width > loadProperties.MaxDecodePixelWidth;
+                    var overHeight = loadProperties.MaxDecodePixelHeight > 0 && mImage.Height > loadProperties.MaxDecodePixelHeight;
+                    if (overWidth || overHeight)
+                    {
+                        uint targetWidth = mImage.Width;
+                        uint targetHeight = mImage.Height;
+                        if (overWidth)
+                        {
+                            // Never upscale: at most the picture itself, as the WPF decoder behaves.
+                            targetWidth = (uint)Math.Min(loadProperties.DpiAwareMaxDecodePixelWidth, mImage.Width);
+                        }
+
+                        if (overHeight)
+                        {
+                            targetHeight = (uint)Math.Min(loadProperties.DpiAwareMaxDecodePixelHeight, mImage.Height);
+                        }
+
+                        if (overWidth && !overHeight)
+                        {
+                            targetHeight = (uint)Math.Max(1, Math.Round((double)mImage.Height * targetWidth / mImage.Width));
+                        }
+                        else if (!overWidth && overHeight)
+                        {
+                            targetWidth = (uint)Math.Max(1, Math.Round((double)mImage.Width * targetHeight / mImage.Height));
+                        }
+
+                        // Area averaging: cheaper than Lanczos, and on screen as close to the whole picture shrunk by the grid.
+                        mImage.Scale(new MagickGeometry(targetWidth, targetHeight));
+                    }
+                }
+
                 var image = mImage.ToBitmapSource();
                 image.Freeze();
                 return image;

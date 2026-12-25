@@ -1417,6 +1417,7 @@ namespace Playnite
             Atrio.OutsidePlay.Shutdown();
             Atrio.SaveBackups.Shutdown();
             Atrio.PcSync.Shutdown();
+            Atrio.ThumbnailCache.Shutdown();
             MainModelBase?.RunShutdowScript();
             Extensions?.NotifiyOnApplicationStopped();
             Dialogs.ActivateGlobalProgress(_ =>

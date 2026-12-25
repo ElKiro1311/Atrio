@@ -279,7 +279,7 @@ namespace Playnite
 
                 try
                 {
-                    var imageData = database.GetFileAsImage(source, loadProperties);
+                    var imageData = Playnite.Atrio.ThumbnailCache.GetLibraryImage(database, source, cached, loadProperties);
                     if (imageData == null)
                     {
                         logger.Warn("Image not found in database: " + source);

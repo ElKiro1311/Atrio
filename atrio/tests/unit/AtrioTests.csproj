@@ -62,6 +62,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ArchivedFilesTests.cs" Link="ArchivedFilesTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\ThumbnailCacheTests.cs" Link="ThumbnailCacheTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Compression" />
@@ -76,6 +77,21 @@
     <!-- Playnite.dll asks for these; this test program has no lib\ probing of its own, so it references them directly. -->
     <Reference Include="LiteDB"><HintPath>$(AtrioApp)\lib\LiteDB.dll</HintPath></Reference>
     <Reference Include="AngleSharp"><HintPath>$(AtrioApp)\lib\AngleSharp.dll</HintPath></Reference>
+    <Reference Include="SQLNado"><HintPath>$(AtrioApp)\lib\SQLNado.dll</HintPath></Reference>
+    <Reference Include="PhotoSauce.MagicScaler"><HintPath>$(AtrioApp)\lib\PhotoSauce.MagicScaler.dll</HintPath></Reference>
+    <Reference Include="Magick.NET.Core"><HintPath>$(AtrioApp)\lib\Magick.NET.Core.dll</HintPath></Reference>
+    <Reference Include="Magick.NET-Q8-x86"><HintPath>$(AtrioApp)\lib\Magick.NET-Q8-x86.dll</HintPath></Reference>
+    <Reference Include="Magick.NET.SystemWindowsMedia"><HintPath>$(AtrioApp)\lib\Magick.NET.SystemWindowsMedia.dll</HintPath></Reference>
+    <None Include="$(AtrioApp)\sqlite3.x86.dll" Link="sqlite3.x86.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\Magick.Native-Q8-x86.dll" Link="Magick.Native-Q8-x86.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\msvcp140.dll" Link="msvcp140.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\msvcp140_1.dll" Link="msvcp140_1.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\msvcp140_2.dll" Link="msvcp140_2.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\msvcp140_atomic_wait.dll" Link="msvcp140_atomic_wait.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\msvcp140_codecvt_ids.dll" Link="msvcp140_codecvt_ids.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\vcruntime140.dll" Link="vcruntime140.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\vcruntime140_threads.dll" Link="vcruntime140_threads.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\concrt140.dll" Link="concrt140.dll" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(AtrioApp)\lib\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
   </ItemGroup>
 </Project>
