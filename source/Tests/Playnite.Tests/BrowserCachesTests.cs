@@ -106,7 +106,6 @@ namespace Playnite.Tests
             var deletion = Clean(profile, now);
 
             Assert.IsFalse(Directory.Exists(Compiled), "It has to be out of the way before the browser starts.");
-            Assert.IsTrue(deletion.IsBackground, "Closing can't wait for it.");
             Finish(deletion);
             Assert.AreEqual(0, Aside().Length);
             Assert.AreEqual(now, DateTime.Parse(File.ReadAllText(Stamp), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
@@ -144,6 +143,8 @@ namespace Playnite.Tests
             var deletion = BrowserCaches.Clean(profile, now);
 
             Assert.IsFalse(Directory.Exists(Compiled), "Setting aside doesn't wait.");
+            // Asked while it's sure to be alive, waiting for Atrio to open: of an ended thread .NET doesn't tell.
+            Assert.IsTrue(deletion.IsBackground, "Closing can't wait for it.");
             Assert.IsFalse(deletion.Join(TimeSpan.FromSeconds(2)), "The deletion started while things were opening.");
             Assert.AreEqual(52, Directory.GetFiles(Aside().Single(), "*", SearchOption.AllDirectories).Length);
 
