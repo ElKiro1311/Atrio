@@ -86,6 +86,8 @@ namespace Playnite.Plugins
         private DateTime deferredLastTickUtc;
         private TimeSpan deferredLastCpu;
         private DateTime deferredQuietSinceUtc;
+        // A Stopwatch timestamp: changing the clock of the computer must not move the deadline.
+        private long deferredWaitStarted;
         private int activeDeferredWorkers;
 
         /// <summary>False when the hidden setting switches the waiting off: everything is then done as before.</summary>
@@ -432,17 +434,12 @@ namespace Playnite.Plugins
                 return;
             }
 
-            if (!dispatcher.CheckAccess())
-            {
-                dispatcher.BeginInvoke(new Action(StartDeferredScheduler));
-                return;
-            }
-
             if (deferredTimer != null)
             {
                 return;
             }
 
+            deferredWaitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             deferredQuietSinceUtc = DateTime.MinValue;
             deferredLastTickUtc = DateTime.UtcNow;
             deferredLastCpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
@@ -482,25 +479,38 @@ namespace Playnite.Plugins
             deferredLastCpu = cpu;
 
             // The interface was busy or the computer was working: wait for it to settle.
+            var quiet = TimeSpan.Zero;
             if (gap.TotalMilliseconds > 400 || used.TotalMilliseconds > 90)
             {
                 deferredQuietSinceUtc = DateTime.MinValue;
-                return;
             }
-
-            if (deferredQuietSinceUtc == DateTime.MinValue)
+            else if (deferredQuietSinceUtc == DateTime.MinValue)
             {
                 deferredQuietSinceUtc = now;
-                return;
+            }
+            else
+            {
+                quiet = now - deferredQuietSinceUtc;
             }
 
-            if (now - deferredQuietSinceUtc < TimeSpan.FromSeconds(1.2))
+            var waited = TimeSpan.FromSeconds(
+                (System.Diagnostics.Stopwatch.GetTimestamp() - deferredWaitStarted) / (double)System.Diagnostics.Stopwatch.Frequency);
+            if (!IsTimeToStartDeferredPlugins(waited, quiet))
             {
                 return;
             }
 
             StopDeferredTimer();
             StartDeferredPluginsNow();
+        }
+
+        /// <summary>
+        /// The deferred add-ons start after a quiet moment, or anyway once they have waited long enough: a long
+        /// download or sync must not keep them, and their game notices, waiting for as long as it lasts.
+        /// </summary>
+        internal static bool IsTimeToStartDeferredPlugins(TimeSpan waited, TimeSpan quiet)
+        {
+            return quiet >= TimeSpan.FromSeconds(1.2) || waited >= TimeSpan.FromSeconds(120);
         }
 
         private void StopDeferredTimer()

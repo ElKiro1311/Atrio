@@ -9,7 +9,9 @@ using Playnite.SDK.Models;
 using Playnite.SDK.Plugins;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Playnite.Tests
@@ -222,6 +224,64 @@ namespace Playnite.Tests
                 CollectionAssert.DoesNotContain(RecordingPlugin.Events, "OnApplicationStarted");
                 CollectionAssert.DoesNotContain(RecordingPlugin.Events, "OnApplicationStopped");
                 Assert.IsFalse(factory.IsDeferredPluginPending(id));
+            }
+            finally
+            {
+                factory.Dispose();
+            }
+        }
+
+        [Test]
+        public void ABusyProgramBeforeTheDeadlineKeepsTheAddonWaitingTest()
+        {
+            Assert.IsFalse(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.Zero, TimeSpan.Zero));
+            Assert.IsFalse(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.FromSeconds(119.75), TimeSpan.Zero));
+        }
+
+        [Test]
+        public void ABusyProgramPastTheDeadlineStartsTheAddonAnywayTest()
+        {
+            Assert.IsTrue(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.FromSeconds(120), TimeSpan.Zero));
+            Assert.IsTrue(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.FromHours(2), TimeSpan.Zero));
+        }
+
+        [Test]
+        public void AQuietProgramStartsTheAddonTest()
+        {
+            Assert.IsFalse(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1)));
+            Assert.IsTrue(ExtensionFactory.IsTimeToStartDeferredPlugins(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1.2)));
+        }
+
+        /// <summary>One tick of the waiting timer that finds the program busy: the previous tick was long ago.</summary>
+        private static void BusyTick(ExtensionFactory factory)
+        {
+            SetField(factory, "deferredLastTickUtc", DateTime.UtcNow.AddSeconds(-5));
+            InvokePrivate(factory, "DeferredTimerTick", null, EventArgs.Empty);
+        }
+
+        private static void SetField(object target, string field, object value)
+        {
+            target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+        }
+
+        [Test]
+        public void TheWaitingTimerStartsTheAddonAtTheDeadlineWhileBusyTest()
+        {
+            var database = new InMemoryGameDatabase();
+            var plugin = new RecordingPlugin(null);
+            RecordingPlugin.Events.Clear();
+            var factory = CreateFactory(database, plugin, out var id);
+            try
+            {
+                factory.NotifiyOnApplicationStarted();
+                BusyTick(factory);
+                Assert.IsTrue(factory.IsDeferredPluginPending(id), "The wait has only just begun.");
+
+                SetField(factory, "deferredWaitStarted", Stopwatch.GetTimestamp() - 121 * Stopwatch.Frequency);
+                BusyTick(factory);
+
+                Assert.IsTrue(SpinWait.SpinUntil(() => !factory.IsDeferredPluginPending(id), 5000));
+                CollectionAssert.AreEqual(new[] { "OnApplicationStarted" }, RecordingPlugin.Events);
             }
             finally
             {
