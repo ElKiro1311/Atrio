@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -505,6 +506,61 @@ namespace Playnite.Tests
 
                 Assert.GreaterOrEqual(AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - before, 20L * pixelBytes);
             }
+        }
+
+        [Test]
+        public void DroppedPicturesAreCollectedOnceLoadingStopsTest()
+        {
+            // A window at rest allocates too little to start a collection by itself, so the pictures dropped while going
+            // through a library kept their native pixels: some 100 MB more after the first pass.
+            const int count = 80; // 512x512 each, so 80 MB of pixels.
+            ThumbnailCache.TestPath = cachePath;
+            var file = Path.Combine(root, "carátula grande.png");
+            SavePng(BitmapSource.Create(512, 512, 96, 96, PixelFormats.Bgr32, null, new byte[512 * 512 * 4], 512 * 4), file);
+            var size = new BitmapLoadProperties(512, 0, new DpiScale(1, 1), ImageLoadScaling.BitmapDotNet);
+            using (var temp = TempDirectory.Create())
+            using (var db = new GameDatabase(temp.TempPath))
+            {
+                db.OpenDatabase();
+                var paths = Enumerable.Range(0, count).Select(a => db.AddFile(file, Guid.NewGuid(), true, CancellationToken.None)).ToList();
+                // The copies are written first, so that nothing is left running once the pictures are loaded below.
+                foreach (var dbPath in paths)
+                {
+                    Assert.IsNotNull(ThumbnailCache.GetLibraryImage(db, dbPath, true, size));
+                    Assert.IsTrue(ThumbnailCache.WaitIdle(TimeSpan.FromSeconds(10)));
+                }
+
+                ImageSourceManager.SetDatabase(db);
+                ImageSourceManager.Cache.Clear();
+                var dropped = LoadAndWatchFirst(paths, size);
+                Assert.IsTrue(ImageSourceManager.Cache.TryRemove(paths[0]));
+
+                // Only waiting, without allocating anything that would start a collection here.
+                var waited = Stopwatch.StartNew();
+                while (dropped.IsAlive && waited.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    Thread.Sleep(100);
+                }
+
+                Assert.IsFalse(dropped.IsAlive);
+                ImageSourceManager.Cache.Clear();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference LoadAndWatchFirst(List<string> paths, BitmapLoadProperties size)
+        {
+            var first = new WeakReference(ImageSourceManager.GetImage(paths[0], true, size));
+            // It grows old, as a picture that has been on screen for a while.
+            GC.Collect();
+            GC.Collect();
+            foreach (var dbPath in paths.Skip(1))
+            {
+                Assert.IsNotNull(ImageSourceManager.GetImage(dbPath, true, size));
+            }
+
+            Assert.IsTrue(first.IsAlive);
+            return first;
         }
 
         [Test]

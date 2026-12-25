@@ -267,8 +267,9 @@ function Start-Trace([string]$File) {
     $name = "atrio-measure-$PID"
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    # Keywords: garbage collection, loader, compiler and exceptions.
-    & logman.exe start $name -p Microsoft-Windows-DotNETRuntime 0x8019 5 -o $File -ets -bs 1024 -nb 64 512 2>&1 | Out-Null
+    # Keywords: garbage collection, loader, compiler and exceptions. A pass writes a few hundred MB; -max (in MB) is
+    # for a session that nobody is left to stop.
+    & logman.exe start $name -p Microsoft-Windows-DotNETRuntime 0x8019 5 -o $File -ets -bs 1024 -nb 64 512 -max 1024 2>&1 | Out-Null
     $started = $LASTEXITCODE -eq 0
     $ErrorActionPreference = $old
     if ($started) { return $name }
@@ -280,6 +281,23 @@ function Stop-Trace([string]$Name) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     & logman.exe stop $Name -ets 2>&1 | Out-Null
+    $ErrorActionPreference = $old
+}
+
+# A script that is killed never gets to stop its session, which goes on recording until somebody does. Of the lines
+# of "logman query -ets", the sessions of this script whose PowerShell is not among $Running.
+function Get-LeftoverTraces($Lines, [int[]]$Running) {
+    foreach ($line in $Lines) {
+        if ("$line" -match '^(atrio-measure-(\d+))(\s|$)' -and $Running -notcontains [int]$Matches[2]) { $Matches[1] }
+    }
+}
+
+function Stop-LeftoverTraces {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    # Another measurement may be going on right now: its session stays. This one has none open when it calls.
+    $running = @(Get-Process -Name powershell, pwsh -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | ForEach-Object { $_.Id })
+    foreach ($name in @(Get-LeftoverTraces (& logman.exe query -ets 2>&1) $running)) { Stop-Trace $name }
     $ErrorActionPreference = $old
 }
 
@@ -496,6 +514,7 @@ if (-not (Test-Path (Join-Path $App 'Atrio.exe'))) { throw "There is no Atrio.ex
 try { $lock = [IO.File]::Open((Join-Path $Work 'measure.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch { throw "Another measure.ps1 is already using $Work" }
 Add-Sources
+Stop-LeftoverTraces
 
 # What the script may use, Atrio inherits. Never more than it already had.
 $self = Get-Process -Id $PID
@@ -632,4 +651,5 @@ Save-Text (Join-Path $Work "results\$Label.md") $table
 $table
 Write-Output ''
 Write-Output "saved: $out"
+Stop-LeftoverTraces
 exit 0

@@ -53,6 +53,8 @@ function Invoke-SelfTest {
 
     Assert-Equal 'percent of long times' (Get-Percent 9090000000 18180000000) 50
     Assert-Equal 'percent of nothing' (Get-Percent 0 0) 0
+    $sessions = 'Data Collector Set  Type  Status', 'atrio-measure-11  Trace  Running', 'atrio-measure-22  Trace  Running', 'other-33  Trace  Running'
+    Assert-Equal 'traces left behind' ((@(Get-LeftoverTraces $sessions @(22))) -join ' ') 'atrio-measure-11'
 
     # The load of the PC over some hours of processor, in 100 ns units (more than fits in 32 bits). Atrio's part is what
     # its job took by the last mark.

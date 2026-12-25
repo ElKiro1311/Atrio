@@ -7,9 +7,11 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Playnite
 {
@@ -19,6 +21,13 @@ namespace Playnite
         private static GameDatabase database;
         public static MemoryCache Cache = new MemoryCache(Units.MegaBytesToBytes(100));
         private const string btmpPropsFld = "bitmappros";
+
+        // Views drop pictures while going through a library, but a window at rest allocates too little to start a
+        // collection, so their native pixels stayed. One is asked for once loading has stopped.
+        private const long CollectAfterBytes = 64L * 1024 * 1024;
+        private const int QuietBeforeCollectingMs = 2000;
+        private static long loadedSinceCollection;
+        private static readonly System.Threading.Timer quietTimer = new System.Threading.Timer(_ => CollectWhenIdle(), null, Timeout.Infinite, Timeout.Infinite);
 
         public static void SetDatabase(GameDatabase db)
         {
@@ -37,6 +46,37 @@ namespace Playnite
             {
                 Cache.TryRemove(args.FileId, out var file);
             }
+        }
+
+        private static void CountLoaded(long bytes)
+        {
+            if (Interlocked.Add(ref loadedSinceCollection, bytes) >= CollectAfterBytes)
+            {
+                // Every further picture starts the wait again.
+                quietTimer.Change(QuietBeforeCollectingMs, Timeout.Infinite);
+            }
+        }
+
+        private static void CollectWhenIdle()
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null)
+            {
+                Collect();
+            }
+            else
+            {
+                // Pictures loaded in the background reach their views at ContextIdle priority, and each one is held
+                // until then. Going below it lets those be delivered first.
+                dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Collect));
+            }
+        }
+
+        private static void Collect()
+        {
+            Interlocked.Exchange(ref loadedSinceCollection, 0);
+            // In the background, so that nothing on screen waits for it.
+            GC.Collect(2, GCCollectionMode.Forced, false);
         }
 
         public static string GetImagePath(string source)
@@ -289,11 +329,13 @@ namespace Playnite
                     {
                         if (cached)
                         {
-                            Cache.TryAdd(source, imageData, imageData.GetSizeInMemory(),
+                            var size = imageData.GetSizeInMemory();
+                            Cache.TryAdd(source, imageData, size,
                                 new Dictionary<string, object>
                                 {
                                     { btmpPropsFld, loadProperties }
                                 });
+                            CountLoaded(size);
                         }
 
                         return imageData;
