@@ -162,6 +162,12 @@ namespace Playnite.DesktopApp.ViewModels
                 }
 
                 pane = value;
+                if (value == LibraryPane.Game && SelectedGameDetails != null)
+                {
+                    // The user is going to a game page: the achievements add-on starts now if it was waiting.
+                    Extensions.EnsureDeferredPluginStarted(AtrioInfo.AchievementsPluginId);
+                    SelectedGameDetails.RefreshAchievements();
+                }
 
                 // These two are about the whole library.
                 if (value == LibraryPane.Home || value == LibraryPane.Collections)
@@ -259,6 +265,11 @@ namespace Playnite.DesktopApp.ViewModels
                 {
                     if (toSelect != null)
                     {
+                        if (pane == LibraryPane.Game)
+                        {
+                            Extensions.EnsureDeferredPluginStarted(AtrioInfo.AchievementsPluginId);
+                        }
+
                         SelectedGameDetails = new GameDetailsViewModel(toSelect, AppSettings, GamesEditor, Dialogs, Resources);
                     }
                     else if (IsGamePane)
@@ -556,8 +567,32 @@ namespace Playnite.DesktopApp.ViewModels
             App.Quit();
         }
 
+        private void Extensions_DeferredPluginStarted(object sender, Guid pluginId)
+        {
+            if (pluginId != AtrioInfo.AchievementsPluginId || IsDisposing)
+            {
+                return;
+            }
+
+            Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (IsDisposing)
+                {
+                    return;
+                }
+
+                if (IsGamePane)
+                {
+                    SelectedGameDetails?.RefreshAchievements();
+                }
+
+                HomeModel?.RefreshAfterAddonStarted();
+            }));
+        }
+
         protected void InitializeView()
         {
+            Extensions.DeferredPluginStarted += Extensions_DeferredPluginStarted;
             if (App.GameController != null)
             {
                 App.GameController.ButtonChanged += GameControllerInputButtonChanged;
@@ -1315,6 +1350,7 @@ namespace Playnite.DesktopApp.ViewModels
         public void Dispose()
         {
             IsDisposing = true;
+            Extensions.DeferredPluginStarted -= Extensions_DeferredPluginStarted;
             GamesView?.Dispose();
             GamesStats?.Dispose();
             AppSettings.FilterSettings.PropertyChanged -= FilterSettings_PropertyChanged;
@@ -1352,6 +1388,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         public bool OpenPluginSettings(Guid pluginId)
         {
+            Extensions.EnsureDeferredPluginStarted(pluginId);
             if (!Extensions.Plugins.ContainsKey(pluginId))
             {
                 Logger.Error($"Cannot open plugin settings, plugin is not loaded {pluginId}");

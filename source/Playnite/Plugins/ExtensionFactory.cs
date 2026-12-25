@@ -68,6 +68,31 @@ namespace Playnite.Plugins
         private readonly IGameDatabase database;
         private readonly GameControllerFactory controllers;
         private readonly Func<ExtensionManifest, IPlayniteAPI> apiGenerator;
+        private readonly bool deferAddons;
+
+        private class DeferredPlugin
+        {
+            public LoadedPlugin Loaded;
+            public readonly List<Action> Pending = new List<Action>();
+            public bool Ready;
+            public bool Loading;
+            public bool Disposed;
+        }
+
+        private readonly Dictionary<Guid, DeferredPlugin> deferredPlugins = new Dictionary<Guid, DeferredPlugin>();
+        private readonly object deferredLock = new object();
+        private readonly System.Threading.ManualResetEventSlim deferredIdle = new System.Threading.ManualResetEventSlim(true);
+        private System.Windows.Threading.DispatcherTimer deferredTimer;
+        private DateTime deferredLastTickUtc;
+        private TimeSpan deferredLastCpu;
+        private DateTime deferredQuietSinceUtc;
+        private int activeDeferredWorkers;
+
+        /// <summary>False when the hidden setting switches the waiting off: everything is then done as before.</summary>
+        internal bool DefersAddons => deferAddons;
+
+        /// <summary>Raised once a deferred plugin has received its start notice and all queued notices, in order.</summary>
+        public event EventHandler<Guid> DeferredPluginStarted;
 
         public List<(ExtensionManifest manifest, AddonLoadError error)> FailedExtensions { get; } = new List<(ExtensionManifest manifest, AddonLoadError error)>();
 
@@ -96,11 +121,12 @@ namespace Playnite.Plugins
             get; private set;
         } =  new List<PlayniteScript>();
 
-        public ExtensionFactory(IGameDatabase database, GameControllerFactory controllers, Func<ExtensionManifest, IPlayniteAPI> apiGenerator)
+        public ExtensionFactory(IGameDatabase database, GameControllerFactory controllers, Func<ExtensionManifest, IPlayniteAPI> apiGenerator, bool? deferAddons = null)
         {
             this.database = database;
             this.controllers = controllers;
             this.apiGenerator = apiGenerator;
+            this.deferAddons = deferAddons ?? Playnite.Atrio.AtrioSettings.Load().DeferAddons;
             controllers.Installed += Controllers_Installed;
             controllers.InstallationCancelled += Controllers_InstallationCancelled;
             controllers.Starting += Controllers_Starting;
@@ -112,6 +138,7 @@ namespace Playnite.Plugins
 
         public void Dispose()
         {
+            CancelDeferredPlugins();
             DisposePlugins();
             DisposeScripts();
             controllers.Installed -= Controllers_Installed;
@@ -161,6 +188,359 @@ namespace Playnite.Plugins
             }
 
             Plugins = new Dictionary<Guid, LoadedPlugin>();
+        }
+
+        /// <summary>True while a deferred add-on has not had its start notice and queued notices yet.</summary>
+        public bool IsDeferredPluginPending(Guid pluginId)
+        {
+            lock (deferredLock)
+            {
+                return deferredPlugins.TryGetValue(pluginId, out var entry) && !entry.Ready && !entry.Disposed;
+            }
+        }
+
+        /// <summary>Registers an already created plugin as deferred. Used by the tests of the switch.</summary>
+        internal void RegisterDeferredPlugin(LoadedPlugin loaded)
+        {
+            Plugins[loaded.Plugin.Id] = loaded;
+            lock (deferredLock)
+            {
+                deferredPlugins[loaded.Plugin.Id] = new DeferredPlugin { Loaded = loaded };
+            }
+        }
+
+        /// <summary>
+        /// Starts a deferred add-on right now, because the user opened something that needs it. It replays the
+        /// queued notices on the calling thread, so it is meant to be called from the interface thread.
+        /// </summary>
+        public bool EnsureDeferredPluginStarted(Guid pluginId)
+        {
+            DeferredPlugin entry;
+            lock (deferredLock)
+            {
+                if (!deferredPlugins.TryGetValue(pluginId, out entry))
+                {
+                    return true;
+                }
+
+                if (entry.Ready)
+                {
+                    return true;
+                }
+
+                if (entry.Disposed)
+                {
+                    return false;
+                }
+
+                if (entry.Loading)
+                {
+                    return false;
+                }
+
+                entry.Loading = true;
+            }
+
+            RunDeferredPlugin(entry, true);
+            lock (deferredLock)
+            {
+                return entry.Ready;
+            }
+        }
+
+        /// <summary>Starts every deferred add-on that is still waiting, on background threads.</summary>
+        public void StartDeferredPluginsNow()
+        {
+            var toRun = new List<DeferredPlugin>();
+            lock (deferredLock)
+            {
+                foreach (var entry in deferredPlugins.Values)
+                {
+                    if (!entry.Ready && !entry.Disposed && !entry.Loading)
+                    {
+                        entry.Loading = true;
+                        toRun.Add(entry);
+                    }
+                }
+
+                if (toRun.Count == 0)
+                {
+                    return;
+                }
+
+                if (activeDeferredWorkers == 0)
+                {
+                    deferredIdle.Reset();
+                }
+
+                activeDeferredWorkers += toRun.Count;
+            }
+
+            foreach (var entry in toRun)
+            {
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        RunDeferredPlugin(entry, false);
+                    }
+                    finally
+                    {
+                        lock (deferredLock)
+                        {
+                            activeDeferredWorkers--;
+                            if (activeDeferredWorkers <= 0)
+                            {
+                                activeDeferredWorkers = 0;
+                                deferredIdle.Set();
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        private void RunDeferredPlugin(DeferredPlugin entry, bool onDemand)
+        {
+            while (true)
+            {
+                Action action;
+                lock (deferredLock)
+                {
+                    if (entry.Disposed)
+                    {
+                        entry.Loading = false;
+                        return;
+                    }
+
+                    if (entry.Pending.Count > 0)
+                    {
+                        action = entry.Pending[0];
+                        entry.Pending.RemoveAt(0);
+                    }
+                    else
+                    {
+                        entry.Ready = true;
+                        entry.Loading = false;
+                        action = null;
+                    }
+                }
+
+                if (action == null)
+                {
+                    logger.Info($"Deferred plugin started{(onDemand ? " on demand" : string.Empty)}: {entry.Loaded.Description.Name}");
+                    RaiseDeferredPluginStarted(entry.Loaded.Plugin.Id);
+                    return;
+                }
+
+                try
+                {
+                    action();
+                }
+                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(e, $"Failed to execute a deferred notice from {entry.Loaded.Description.Name} plugin.");
+                }
+            }
+        }
+
+        private void RaiseDeferredPluginStarted(Guid pluginId)
+        {
+            var handler = DeferredPluginStarted;
+            if (handler == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.CheckAccess())
+                {
+                    dispatcher.BeginInvoke(new Action(() => handler(this, pluginId)));
+                }
+                else
+                {
+                    handler(this, pluginId);
+                }
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, "Failed to tell the interface that a deferred plugin is ready.");
+            }
+        }
+
+        private bool NotifyPluginOrQueue(LoadedPlugin loaded, string methodName, Action<Plugin> action)
+        {
+            DeferredPlugin entry = null;
+            var queued = false;
+            lock (deferredLock)
+            {
+                if (deferredPlugins.TryGetValue(loaded.Plugin.Id, out entry) && !entry.Ready)
+                {
+                    queued = true;
+                    if (!entry.Disposed)
+                    {
+                        var plugin = loaded.Plugin;
+                        var description = loaded.Description;
+                        entry.Pending.Add(() =>
+                        {
+                            try
+                            {
+                                action(plugin);
+                            }
+                            catch (Exception e)
+                            {
+                                logger.Error(e, $"Failed to execute {methodName} method from {description.Name} plugin.");
+                            }
+                        });
+                    }
+                }
+            }
+
+            if (queued)
+            {
+                return false;
+            }
+
+            try
+            {
+                action(loaded.Plugin);
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Failed to execute {methodName} method from {loaded.Description.Name} plugin.");
+            }
+
+            return true;
+        }
+
+        private void StartDeferredScheduler()
+        {
+            lock (deferredLock)
+            {
+                if (!deferredPlugins.Values.Any(a => !a.Ready && !a.Disposed && !a.Loading))
+                {
+                    return;
+                }
+            }
+
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            if (dispatcher == null || dispatcher.HasShutdownStarted)
+            {
+                StartDeferredPluginsNow();
+                return;
+            }
+
+            if (!dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(StartDeferredScheduler));
+                return;
+            }
+
+            if (deferredTimer != null)
+            {
+                return;
+            }
+
+            deferredQuietSinceUtc = DateTime.MinValue;
+            deferredLastTickUtc = DateTime.UtcNow;
+            deferredLastCpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
+            deferredTimer = new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(250),
+                System.Windows.Threading.DispatcherPriority.Background,
+                DeferredTimerTick,
+                dispatcher);
+            deferredTimer.Start();
+        }
+
+        private void DeferredTimerTick(object sender, EventArgs e)
+        {
+            lock (deferredLock)
+            {
+                if (!deferredPlugins.Values.Any(a => !a.Ready && !a.Disposed && !a.Loading))
+                {
+                    StopDeferredTimer();
+                    return;
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            TimeSpan cpu;
+            try
+            {
+                cpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
+            }
+            catch (Exception)
+            {
+                cpu = deferredLastCpu;
+            }
+
+            var gap = now - deferredLastTickUtc;
+            var used = cpu - deferredLastCpu;
+            deferredLastTickUtc = now;
+            deferredLastCpu = cpu;
+
+            // The interface was busy or the computer was working: wait for it to settle.
+            if (gap.TotalMilliseconds > 400 || used.TotalMilliseconds > 90)
+            {
+                deferredQuietSinceUtc = DateTime.MinValue;
+                return;
+            }
+
+            if (deferredQuietSinceUtc == DateTime.MinValue)
+            {
+                deferredQuietSinceUtc = now;
+                return;
+            }
+
+            if (now - deferredQuietSinceUtc < TimeSpan.FromSeconds(1.2))
+            {
+                return;
+            }
+
+            StopDeferredTimer();
+            StartDeferredPluginsNow();
+        }
+
+        private void StopDeferredTimer()
+        {
+            try
+            {
+                deferredTimer?.Stop();
+            }
+            catch (Exception)
+            {
+            }
+
+            deferredTimer = null;
+        }
+
+        private void CancelDeferredPlugins()
+        {
+            StopDeferredTimer();
+            lock (deferredLock)
+            {
+                foreach (var entry in deferredPlugins.Values)
+                {
+                    entry.Disposed = true;
+                    entry.Pending.Clear();
+                    entry.Loading = false;
+                }
+            }
+
+            try
+            {
+                deferredIdle.Wait(TimeSpan.FromSeconds(4));
+            }
+            catch (Exception)
+            {
+            }
+
+            lock (deferredLock)
+            {
+                deferredPlugins.Clear();
+            }
         }
 
         public static void CreatePluginFolders()
@@ -433,8 +813,16 @@ namespace Playnite.Plugins
                             continue;
                         }
 
-                        Plugins.Add(plugin.Id, new LoadedPlugin(plugin, desc));
+                        var loaded = new LoadedPlugin(plugin, desc);
+                        Plugins.Add(plugin.Id, loaded);
                         logger.Info($"Loaded plugin: {desc.Name}, version {desc.Version}");
+                        if (deferAddons && Playnite.Atrio.AtrioInfo.DeferredPlugins.Contains(plugin.Id))
+                        {
+                            lock (deferredLock)
+                            {
+                                deferredPlugins[plugin.Id] = new DeferredPlugin { Loaded = loaded };
+                            }
+                        }
                     }
                 }
                 catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
@@ -531,16 +919,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameUninstalled(callbackArgs);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameUninstalled method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameUninstalled", p => p.OnGameUninstalled(callbackArgs));
             }
         }
 
@@ -574,16 +955,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameStopped(callbackArgs);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStopped method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameStopped", p => p.OnGameStopped(callbackArgs));
             }
         }
 
@@ -601,16 +975,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameStartupCancelled(args);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStartupCancelled method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameStartupCancelled", p => p.OnGameStartupCancelled(args));
             }
         }
 
@@ -632,19 +999,12 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
+                var notified = NotifyPluginOrQueue(plugin, "OnGameStarting", p => p.OnGameStarting(args));
+                if (notified && args.CancelStartup)
                 {
-                    plugin.Plugin.OnGameStarting(args);
-                    if (args.CancelStartup)
-                    {
-                        return;
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarting method from {plugin.Description.Name} plugin.");
+                    return;
                 }
             }
         }
@@ -677,16 +1037,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameStarted(callbackArgs);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarted method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameStarted", p => p.OnGameStarted(callbackArgs));
             }
         }
 
@@ -711,16 +1064,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameInstalled(callbackArgs);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstalled method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameInstalled", p => p.OnGameInstalled(callbackArgs));
             }
         }
 
@@ -745,16 +1091,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameInstallationCancelled(callbackArgs);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstallationCancelled method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameInstallationCancelled", p => p.OnGameInstallationCancelled(callbackArgs));
             }
         }
 
@@ -773,16 +1112,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnGameSelected(args);
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameSelected method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnGameSelected", p => p.OnGameSelected(args));
             }
         }
 
@@ -800,18 +1132,17 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var loaded in Plugins.Values.ToList())
             {
-                try
+                var plugin = loaded;
+                NotifyPluginOrQueue(plugin, "OnApplicationStarted", p =>
                 {
                     logger.Debug($"Notifying OnApplicationStarted to {plugin.Description.Name}");
-                    plugin.Plugin.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs());
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnApplicationStarted method from {plugin.Description.Name} plugin.");
-                }
+                    p.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs());
+                });
             }
+
+            StartDeferredScheduler();
         }
 
         public void NotifiyOnApplicationStopped()
@@ -828,8 +1159,14 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
+                if (IsDeferredPluginPending(plugin.Plugin.Id))
+                {
+                    // It never received its start notice: closing before it loads leaves nothing half done.
+                    continue;
+                }
+
                 try
                 {
                     plugin.Plugin.OnApplicationStopped(new SDK.Events.OnApplicationStoppedEventArgs());
@@ -855,16 +1192,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            foreach (var plugin in Plugins.Values)
+            foreach (var plugin in Plugins.Values.ToList())
             {
-                try
-                {
-                    plugin.Plugin.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs());
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnLibraryUpdated method from {plugin.Description.Name} plugin.");
-                }
+                NotifyPluginOrQueue(plugin, "OnLibraryUpdated", p => p.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs()));
             }
         }
 

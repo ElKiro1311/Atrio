@@ -93,7 +93,8 @@ namespace Playnite.Atrio
                 var found = new List<UnlockedAchievement>();
                 try
                 {
-                    if (extensions?.Plugins == null || !extensions.Plugins.TryGetValue(AtrioInfo.AchievementsPluginId, out var loaded))
+                    if (extensions?.Plugins == null || extensions.IsDeferredPluginPending(AtrioInfo.AchievementsPluginId) ||
+                        !extensions.Plugins.TryGetValue(AtrioInfo.AchievementsPluginId, out var loaded))
                     {
                         return found;
                     }

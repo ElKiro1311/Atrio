@@ -367,6 +367,17 @@ namespace Playnite.DesktopApp.ViewModels
             }
         }
 
+        /// <summary>Reads the achievements of the game again once the add-on of the achievements has started.</summary>
+        public void RefreshAchievements()
+        {
+            if (!daysLoaded)
+            {
+                return;
+            }
+
+            _ = LoadDaysAsync(0);
+        }
+
         private async Task RefreshAsync()
         {
             var source = current?.Source;

@@ -1108,8 +1108,25 @@ namespace Playnite.FullscreenApp.ViewModels
             }
         }
 
+        private void Extensions_DeferredPluginStarted(object sender, Guid pluginId)
+        {
+            if (pluginId != Playnite.Atrio.AtrioInfo.AchievementsPluginId)
+            {
+                return;
+            }
+
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (HomeActive)
+                {
+                    RefreshHome();
+                }
+            }));
+        }
+
         protected void InitializeView()
         {
+            Extensions.DeferredPluginStarted += Extensions_DeferredPluginStarted;
             if (app.GameController != null)
             {
                 app.GameController.ButtonChanged += GameControllerInputButtonChanged;
@@ -1297,6 +1314,7 @@ namespace Playnite.FullscreenApp.ViewModels
         public void Dispose()
         {
             IsDisposing = true;
+            Extensions.DeferredPluginStarted -= Extensions_DeferredPluginStarted;
             GamesView?.Dispose();
             Window.Window.LocationChanged -= Window_LocationChanged;
             Window.Window.StateChanged -= Window_StateChanged;

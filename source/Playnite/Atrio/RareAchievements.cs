@@ -48,41 +48,41 @@ namespace Playnite.Atrio
 
         public static async Task<List<RareAchievement>> GetAsync(ExtensionFactory extensions, int count)
         {
-            try
+            if (extensions?.Plugins == null || extensions.IsDeferredPluginPending(AtrioInfo.AchievementsPluginId))
             {
-                if (extensions?.Plugins == null || !extensions.Plugins.TryGetValue(AtrioInfo.AchievementsPluginId, out var loaded))
-                {
-                    return new List<RareAchievement>();
-                }
+                return new List<RareAchievement>();
+            }
 
-                var plugin = loaded.Plugin;
-                var service = Get(plugin, "ThemeIntegrationService");
-                var ensure = service?.GetType().GetMethod("EnsureAllGamesThemeDataLoaded");
-                if (ensure != null)
+            return await Task.Run(() =>
+            {
+                try
                 {
-                    await Task.Run(() => ensure.Invoke(service, new object[] { false, false }));
-                }
-
-                var settings = Get(plugin, "Settings");
-                var data = Get(plugin, "AchievementDataService");
-                var read = data?.GetType().GetMethod("GetGameAchievementData", new[] { typeof(Guid) });
-                if (read == null || !(Get(settings, "AllGamesWithAchievements") is IEnumerable games))
-                {
-                    return new List<RareAchievement>();
-                }
-
-                // Only the games with something unlocked are opened.
-                var candidates = new List<Guid>();
-                foreach (var game in games)
-                {
-                    if (Get(game, "GameId") is Guid id && Get(game, "UnlockedCount") is int unlocked && unlocked > 0)
+                    if (!extensions.Plugins.TryGetValue(AtrioInfo.AchievementsPluginId, out var loaded))
                     {
-                        candidates.Add(id);
+                        return new List<RareAchievement>();
                     }
-                }
 
-                return await Task.Run(() =>
-                {
+                    var plugin = loaded.Plugin;
+                    AchievementProgress.LoadLibrary(extensions, Get(plugin, "ThemeIntegrationService"));
+
+                    var settings = Get(plugin, "Settings");
+                    var data = Get(plugin, "AchievementDataService");
+                    var read = data?.GetType().GetMethod("GetGameAchievementData", new[] { typeof(Guid) });
+                    if (read == null || !(Get(settings, "AllGamesWithAchievements") is IEnumerable games))
+                    {
+                        return new List<RareAchievement>();
+                    }
+
+                    // Only the games with something unlocked are opened.
+                    var candidates = new List<Guid>();
+                    foreach (var game in games)
+                    {
+                        if (Get(game, "GameId") is Guid id && Get(game, "UnlockedCount") is int unlocked && unlocked > 0)
+                        {
+                            candidates.Add(id);
+                        }
+                    }
+
                     var found = new List<RareAchievement>();
                     foreach (var id in candidates)
                     {
@@ -111,13 +111,13 @@ namespace Playnite.Atrio
                     }
 
                     return Choose(found, count);
-                });
-            }
-            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-            {
-                logger.Error(e, "Failed to read the rarest achievements.");
-                return new List<RareAchievement>();
-            }
+                }
+                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(e, "Failed to read the rarest achievements.");
+                    return new List<RareAchievement>();
+                }
+            });
         }
     }
 }

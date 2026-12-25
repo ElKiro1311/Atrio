@@ -1390,6 +1390,12 @@ namespace Playnite.DesktopApp.ViewModels
             Feed?.UpdatePlayed();
         }
 
+        /// <summary>Reads the achievements of the page again once the add-on of the achievements has started.</summary>
+        public void RefreshAchievements()
+        {
+            Feed?.RefreshAchievements();
+        }
+
         /// <summary>The picture and the logo of Steam arrive after the page is already showing.</summary>
         private async void LoadSteamContent(string appId)
         {

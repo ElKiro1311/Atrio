@@ -32,6 +32,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         public static UserControl GetPluginSettingsView(Guid pluginId, ExtensionFactory extensions, Dictionary<Guid, PluginSettingsItem> loadedPluginSettings)
         {
+            extensions.EnsureDeferredPluginStarted(pluginId);
             if (loadedPluginSettings.TryGetValue(pluginId, out var settings))
             {
                 return settings.View;

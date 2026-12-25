@@ -78,6 +78,7 @@ namespace Playnite.DesktopApp.ViewModels
             this.extensions = extensions;
             this.dialogs = dialogs;
 
+            extensions.EnsureDeferredPluginStarted(pluginId);
             if (extensions.Plugins.TryGetValue(pluginId, out var plugin))
             {
                 var title = plugin.Description.Name;

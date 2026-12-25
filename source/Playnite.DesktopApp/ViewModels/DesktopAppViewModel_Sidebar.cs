@@ -317,6 +317,7 @@ namespace Playnite.DesktopApp.ViewModels
             var open = item.Opened;
             item.Opened = () =>
             {
+                Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
                 var page = new Grid();
                 page.Children.Add(open());
 

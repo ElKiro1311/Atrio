@@ -62,6 +62,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ArchivedFilesTests.cs" Link="ArchivedFilesTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\DeferredPluginsTests.cs" Link="DeferredPluginsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ThumbnailCacheTests.cs" Link="ThumbnailCacheTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />
     <Reference Include="System.Drawing" />

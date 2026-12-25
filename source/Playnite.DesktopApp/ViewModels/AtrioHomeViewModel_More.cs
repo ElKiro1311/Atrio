@@ -317,6 +317,11 @@ namespace Playnite.DesktopApp.ViewModels
         {
             if (rareFound == null || DateTime.Now - rareTime > TimeSpan.FromMinutes(10))
             {
+                if (main.Extensions?.IsDeferredPluginPending(AtrioInfo.AchievementsPluginId) == true)
+                {
+                    return;
+                }
+
                 rareTime = DateTime.Now;
                 rareFound = await RareAchievements.GetAsync(main.Extensions, RareCount);
             }

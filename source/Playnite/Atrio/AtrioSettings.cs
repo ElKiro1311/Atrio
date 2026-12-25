@@ -63,6 +63,12 @@ namespace Playnite.Atrio
         /// <summary>And the latest headlines of the public feed of free games of GG.deals.</summary>
         public bool FreeGameNews { get; set; } = true;
 
+        /// <summary>
+        /// Starts the add-ons that can wait (see <see cref="AtrioInfo.DeferredPlugins"/>) only once the library is
+        /// painted and the computer is quiet. It is a hidden switch in atrio.json: false starts them as before.
+        /// </summary>
+        public bool DeferAddons { get; set; } = true;
+
         /// <summary>Atrio tells when a game of the list of wishes gets cheaper, becomes free or comes out.</summary>
         public bool WishlistAlerts { get; set; } = true;
 

@@ -252,6 +252,20 @@ namespace Playnite.DesktopApp.ViewModels
             }));
         }
 
+        /// <summary>Looks for the achievements of the page again once the add-on has started, without building the page.</summary>
+        public void RefreshAfterAddonStarted()
+        {
+            // While the page is hidden or being built for the first time, the refresh of the visit does this.
+            if (!loaded || !gate.IsShown)
+            {
+                return;
+            }
+
+            LoadRareAchievements();
+            RefreshAlmostDoneShelf();
+            RefreshWeekAchievements();
+        }
+
         // Always noted, only worked on while on screen: a sync that touches a thousand games is one rebuild,
         // and what comes out equal replaces nothing, so nothing blinks.
         private void OnLibraryChanged()
@@ -462,7 +476,11 @@ namespace Playnite.DesktopApp.ViewModels
         /// </summary>
         internal static HomeShelf CreateAlmostDoneShelf(List<GamesCollectionViewEntry> entries, IEnumerable<AchievementProgress.Entry> progress)
         {
-            var games = AlmostDoneShelf.Choose(entries, progress, ShelfSize);
+            return CreateAlmostDoneShelf(AlmostDoneShelf.Choose(entries, progress, ShelfSize));
+        }
+
+        private static HomeShelf CreateAlmostDoneShelf(List<AlmostDoneShelf.Pick> games)
+        {
             if (games.Count == 0)
             {
                 return null;
@@ -544,10 +562,19 @@ namespace Playnite.DesktopApp.ViewModels
                 return;
             }
 
-            var built = CreateAlmostDoneShelf(entries, progress);
+            // Choosing the games walks the whole library, so it is done off the interface. A page rebuilt meanwhile asks again.
+            var source = entries;
+            var games = await Task.Run(() => AlmostDoneShelf.Choose(source, progress, ShelfSize));
+            if (main.IsDisposing || !gate.IsShown || source != entries)
+            {
+                return;
+            }
+
+            var built = CreateAlmostDoneShelf(games);
             var current = shelves.FirstOrDefault(a => a.IsAlmostDone);
             if (built == null)
             {
+                cardsGoingIn = null;
                 if (current != null)
                 {
                     shelves.Remove(current);
@@ -555,12 +582,54 @@ namespace Playnite.DesktopApp.ViewModels
             }
             else if (current == null)
             {
-                shelves.Insert(GetAlmostDonePlace(shelves), built);
+                InsertAlmostDoneShelf(built);
             }
-            else
+            else if (cardsGoingIn == null || cardsGoingIn.Count != built.Cards.Count || !cardsGoingIn.Zip(built.Cards, SameCard).All(a => a))
             {
+                cardsGoingIn = null;
                 UpdateShelf(current, built);
             }
+        }
+
+        private const int CardsPerStep = 3;
+
+        /// <summary>Every card of the almost finished games while they are still going in, a few at a time.</summary>
+        private List<HomeCard> cardsGoingIn;
+
+        /// <summary>
+        /// The shelf goes in with its first cards and the rest follow a few at a time, letting input through in between,
+        /// which keeps each turn of the interface thread short.
+        /// </summary>
+        private void InsertAlmostDoneShelf(HomeShelf shelf)
+        {
+            var all = shelf.Cards.ToList();
+            var shown = new ObservableCollection<HomeCard>(all.Take(CardsPerStep));
+            shelf.Cards = shown;
+            shelves.Insert(GetAlmostDonePlace(shelves), shelf);
+            cardsGoingIn = all;
+
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
+            timer.Tick += (_, __) =>
+            {
+                // Once anything else has touched the shelf, the next look at the achievements fills it.
+                if (main.IsDisposing || cardsGoingIn != all || !shelves.Contains(shelf) ||
+                    shown.Count >= all.Count || !shown.SequenceEqual(all.Take(shown.Count)))
+                {
+                    timer.Stop();
+                    if (cardsGoingIn == all)
+                    {
+                        cardsGoingIn = null;
+                    }
+
+                    return;
+                }
+
+                foreach (var card in all.Skip(shown.Count).Take(CardsPerStep).ToList())
+                {
+                    shown.Add(card);
+                }
+            };
+            timer.Start();
         }
 
         /// <summary>"2–8 de noviembre": the days of the week, in the words of the language.</summary>

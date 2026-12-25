@@ -80,6 +80,13 @@ namespace Playnite.Atrio
         /// <summary>Playnite Achievements: reads the achievements of the stores and of RetroAchievements.</summary>
         public static readonly Guid AchievementsPluginId = Guid.Parse("e6aad2c9-6e06-4d8d-ac55-ac3b252b5f7b");
 
+        /// <summary>
+        /// Add-ons whose start notice and automatic requests for their data wait until the library is painted
+        /// and the computer is quiet (see ExtensionFactory). Only add-ons known to work before that notice
+        /// belong here; every other add-on keeps loading as before.
+        /// </summary>
+        public static readonly List<Guid> DeferredPlugins = new List<Guid> { AchievementsPluginId };
+
         public const string AchievementsAddonId = "PlayniteAchievements";
 
         /// <summary>Universal Steam Metadata: fills in what a store doesn't provide, with no account or key.</summary>
