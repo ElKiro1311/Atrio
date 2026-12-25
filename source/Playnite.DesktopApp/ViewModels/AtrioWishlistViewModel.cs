@@ -4,6 +4,7 @@ using Playnite.Common;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,46 +12,6 @@ using System.Windows;
 
 namespace Playnite.DesktopApp.ViewModels
 {
-    /// <summary>A game of the list, or found by the search, as the page shows it.</summary>
-    public class WishlistRow : ObservableObject
-    {
-        public WishlistItem Item { get; set; }
-        public string Title => Item.Title;
-        public string ImageUrl => Item.ImageUrl;
-        public string StoreName => Item.Store == WishlistItem.Gog ? "GOG" : "Steam";
-        public bool OnSale => Item.Discount > 0;
-        public string DiscountText => OnSale ? $"-{Item.Discount} %" : null;
-        public string BasePriceText => OnSale ? Item.BasePriceText : null;
-
-        public string PriceText
-        {
-            get
-            {
-                if (Item.IsFree || Item.Price == 0)
-                {
-                    return ResourceProvider.GetString("LOCAtrioWishFreePrice");
-                }
-
-                if (Item.Price == null)
-                {
-                    return ResourceProvider.GetString(Item.ComingSoon ? "LOCAtrioWishComingSoon" : "LOCAtrioWishNoPrice");
-                }
-
-                return Item.PriceText;
-            }
-        }
-
-        /// <summary>The lowest price seen, until when the offer lasts, or when it comes out.</summary>
-        public string DetailText { get; set; }
-
-        private bool inList;
-        public bool InList
-        {
-            get => inList;
-            set => SetValue(ref inList, value);
-        }
-    }
-
     /// <summary>
     /// The page of the list of wishes: search the stores, add, and see the prices of Steam and GOG in the
     /// country of the computer. Atrio looks at them twice a day and tells when one gets cheaper or comes out.
@@ -62,18 +23,10 @@ namespace Playnite.DesktopApp.ViewModels
         private CancellationTokenSource search;
         private bool isOpen;
 
-        private List<WishlistRow> items = new List<WishlistRow>();
-        public List<WishlistRow> Items
-        {
-            get => items;
-            set
-            {
-                SetValue(ref items, value);
-                OnPropertyChanged(nameof(IsEmpty));
-            }
-        }
+        /// <summary>Always the same list: it changes row by row.</summary>
+        public ObservableCollection<WishlistRow> Items { get; } = new ObservableCollection<WishlistRow>();
 
-        public bool IsEmpty => items.Count == 0;
+        public bool IsEmpty => Items.Count == 0;
 
         private List<WishlistRow> results = new List<WishlistRow>();
         public List<WishlistRow> Results
@@ -226,12 +179,12 @@ namespace Playnite.DesktopApp.ViewModels
         private void Load()
         {
             var now = DateTime.UtcNow;
-            Items = Wishlist.GetItems().
-                OrderByDescending(a => a.Discount > 0 || a.IsFree).
-                ThenByDescending(a => a.Discount).
-                ThenBy(a => a.Title, StringComparer.CurrentCultureIgnoreCase).
-                Select(a => new WishlistRow { Item = a, InList = true, DetailText = GetDetail(a, now) }).
-                ToList();
+            var wasEmpty = IsEmpty;
+            WishlistPage.Apply(Items, Wishlist.GetItems(), a => GetDetail(a, now));
+            if (wasEmpty != IsEmpty)
+            {
+                OnPropertyChanged(nameof(IsEmpty));
+            }
         }
 
         private async void Search()

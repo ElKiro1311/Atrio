@@ -4,48 +4,15 @@ using Playnite.SDK;
 using System.Windows.Controls;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 
 namespace Playnite.DesktopApp.ViewModels
 {
-    /// <summary>
-    /// Optional atrio-theme.yaml file next to theme.yaml. Regular Playnite themes don't have it.
-    /// </summary>
-    public class AtrioThemeInfo
-    {
-        public string Description { get; set; }
-        public string Family { get; set; }
-        public int Order { get; set; } = 100;
-        public string View { get; set; }
-        public string Sidebar { get; set; }
-        public string FilterPanel { get; set; }
-        public double? CoverWidth { get; set; }
-        public string TitleFont { get; set; }
-        public string TextFont { get; set; }
-    }
-
-    public class ThemeCard
-    {
-        public string Id { get; set; }
-        public string Name { get; set; }
-        public string Author { get; set; }
-        public string Description { get; set; }
-        public string Family { get; set; }
-        public int Order { get; set; }
-        public string PreviewPath { get; set; }
-        public bool IsCurrent { get; set; }
-        public AtrioThemeInfo Info { get; set; }
-    }
-
-    public class ThemeFamily
-    {
-        public string Name { get; set; }
-        public List<ThemeCard> Themes { get; set; }
-    }
-
     public class AccentSwatch
     {
         public string Color { get; set; }
@@ -55,7 +22,6 @@ namespace Playnite.DesktopApp.ViewModels
     public class ThemesViewModel : ObservableObject
     {
         private static readonly ILogger logger = LogManager.GetLogger();
-        private const string ThemeInfoFile = "atrio-theme.yaml";
         private const string AccentResourceKey = "GlyphColor";
         private const string AccentSoftResourceKey = "HighlightGlyphColor";
 
@@ -72,12 +38,10 @@ namespace Playnite.DesktopApp.ViewModels
 
         private readonly DesktopAppViewModel main;
 
-        private List<ThemeFamily> families;
-        public List<ThemeFamily> Families
-        {
-            get => families;
-            set => SetValue(ref families, value);
-        }
+        private readonly ThemeShelf shelf;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
+
+        public ObservableCollection<ThemeFamily> Families => shelf.Families;
 
         public List<AccentSwatch> Accents { get; }
 
@@ -89,6 +53,8 @@ namespace Playnite.DesktopApp.ViewModels
         public ThemesViewModel(DesktopAppViewModel main)
         {
             this.main = main;
+            shelf = new ThemeShelf(() => ThemeShelf.Read(
+                ThemeManager.GetAvailableThemes(ApplicationMode.Desktop), main.AppSettings.Theme, Localization.CurrentLanguage));
             Accents = accentColors.Select(a => new AccentSwatch
             {
                 Color = a,
@@ -101,62 +67,17 @@ namespace Playnite.DesktopApp.ViewModels
             BrowseThemesCommand = new RelayCommand<object>(_ => main.OpenAddonsCommand.Execute(null));
         }
 
-        /// <summary>The themes of Atrio point to a translated text, third party ones may just say it.</summary>
-        private static string Translate(string text)
-        {
-            return text?.StartsWith("LOC", StringComparison.Ordinal) == true ? ResourceProvider.GetString(text) : text;
-        }
-
+        /// <summary>
+        /// The page is being opened. A theme can be copied by hand: each opening reads them again, once.
+        /// </summary>
         public void Refresh()
         {
-            var cards = new List<ThemeCard>();
-            foreach (var theme in ThemeManager.GetAvailableThemes(ApplicationMode.Desktop))
-            {
-                try
-                {
-                    var infoPath = Path.Combine(theme.DirectoryPath, ThemeInfoFile);
-                    var info = File.Exists(infoPath) ? Playnite.SDK.Data.Serialization.FromYamlFile<AtrioThemeInfo>(infoPath) : null;
-                    var isClassic = theme.Id == ThemeManager.DefaultDesktopThemeId;
-                    cards.Add(new ThemeCard
-                    {
-                        Id = theme.Id,
-                        Name = isClassic ? ResourceProvider.GetString("LOCAtrioThemeClassic") : theme.Name,
-                        Author = theme.Author,
-                        Description = Translate(info?.Description) ?? (isClassic ? ResourceProvider.GetString("LOCAtrioThemeClassicDescription") : ResourceProvider.GetString("LOCAtrioThemeThirdParty")),
-                        Family = Translate(info?.Family) ?? ResourceProvider.GetString("LOCAtrioThemeFamilyOther"),
-                        Order = info?.Order ?? 1000,
-                        PreviewPath = GetPreview(theme.DirectoryPath),
-                        IsCurrent = theme.Id == main.AppSettings.Theme,
-                        Info = info
-                    });
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to read theme {theme.Name}");
-                }
-            }
-
-            Families = cards.
-                OrderBy(a => a.Order).
-                GroupBy(a => a.Family).
-                Select(a => new ThemeFamily { Name = a.Key, Themes = a.ToList() }).
-                ToList();
+            _ = shelf.OpenAsync(() => $"{main.AppSettings.Theme}|{Localization.CurrentLanguage}", gate);
         }
 
-        private static string GetPreview(string themeDir)
+        public void Close()
         {
-            // Atrio's themes bring their preview in several languages: the plain one is in English.
-            var language = Localization.CurrentLanguage?.Split('_')[0];
-            foreach (var file in new string[] { $"preview.{language}.jpg", "preview.jpg", "preview.png" })
-            {
-                var path = Path.Combine(themeDir, file);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-
-            return null;
+            gate.Hide();
         }
 
         public void Apply(ThemeCard card)
@@ -242,7 +163,7 @@ namespace Playnite.DesktopApp.ViewModels
             try
             {
                 var theme = ThemeManager.CurrentTheme;
-                var infoPath = theme == null ? null : Path.Combine(theme.DirectoryPath, ThemeInfoFile);
+                var infoPath = theme == null ? null : Path.Combine(theme.DirectoryPath, AtrioThemeInfo.FileName);
                 if (infoPath == null || !File.Exists(infoPath))
                 {
                     return;

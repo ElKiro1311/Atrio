@@ -240,9 +240,10 @@ namespace Playnite.DesktopApp.Controls.Views
 
         public StoresView()
         {
+            IsVisibleChanged += (_, __) => Update();
         }
 
-        public StoresView(StoresViewModel model)
+        public StoresView(StoresViewModel model) : this()
         {
             this.model = model;
             DataContext = model;
@@ -250,7 +251,19 @@ namespace Playnite.DesktopApp.Controls.Views
 
         protected override void OnPageOpened()
         {
-            model?.Refresh();
+            Update();
+        }
+
+        private void Update()
+        {
+            if (IsVisible)
+            {
+                model?.Open();
+            }
+            else
+            {
+                model?.Close();
+            }
         }
     }
 
@@ -271,6 +284,19 @@ namespace Playnite.DesktopApp.Controls.Views
         {
             this.model = model;
             DataContext = model;
+
+            // The sidebar opens and closes it; this is for the whole window hidden and shown again meanwhile.
+            IsVisibleChanged += (_, __) =>
+            {
+                if (IsVisible)
+                {
+                    model.OnShown();
+                }
+                else
+                {
+                    model.OnHidden();
+                }
+            };
         }
     }
 
@@ -302,9 +328,10 @@ namespace Playnite.DesktopApp.Controls.Views
 
         public ThemesView()
         {
+            IsVisibleChanged += (_, __) => Update();
         }
 
-        public ThemesView(ThemesViewModel model)
+        public ThemesView(ThemesViewModel model) : this()
         {
             this.model = model;
             DataContext = model;
@@ -312,7 +339,19 @@ namespace Playnite.DesktopApp.Controls.Views
 
         protected override void OnPageOpened()
         {
-            model?.Refresh();
+            Update();
+        }
+
+        private void Update()
+        {
+            if (IsVisible)
+            {
+                model?.Refresh();
+            }
+            else
+            {
+                model?.Close();
+            }
         }
     }
 

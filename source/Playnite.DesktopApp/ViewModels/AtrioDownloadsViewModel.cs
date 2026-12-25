@@ -5,6 +5,7 @@ using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -16,87 +17,6 @@ using System.Windows.Threading;
 
 namespace Playnite.DesktopApp.ViewModels
 {
-    /// <summary>A game that is being installed or uninstalled right now.</summary>
-    public class ActiveDownload
-    {
-        public Game Game { get; set; }
-        public GamesCollectionViewEntry Entry { get; set; }
-        public string StoreName { get; set; }
-        public string StateText { get; set; }
-        public bool HasPercent { get; set; }
-        public double Percent { get; set; }
-    }
-
-    /// <summary>One installed game in the list of a disk.</summary>
-    public class StorageRow : ObservableObject
-    {
-        public Game Game { get; set; }
-        public GamesCollectionViewEntry Entry { get; set; }
-        public string StoreName { get; set; }
-        public string LastPlayedText { get; set; }
-        public string Folder { get; set; }
-
-        /// <summary>Atrio removes it itself; without it, the store opens its own window to finish.</summary>
-        public bool IsDirect { get; set; }
-
-        private long size;
-        public long Size
-        {
-            get => size;
-            set
-            {
-                SetValue(ref size, value);
-                OnPropertyChanged(nameof(SizeText));
-            }
-        }
-
-        private bool measured;
-
-        /// <summary>Atrio already tried to measure it: without a size now, it can't be known.</summary>
-        public bool Measured
-        {
-            get => measured;
-            set
-            {
-                SetValue(ref measured, value);
-                OnPropertyChanged(nameof(SizeText));
-            }
-        }
-
-        public string SizeText => size > 0 ?
-            DirectUninstall.FormatSize(size) :
-            ResourceProvider.GetString(measured ? "LOCAtrioStorageUnknownSize" : "LOCAtrioStorageMeasuring");
-
-        private bool isSelected;
-        public bool IsSelected
-        {
-            get => isSelected;
-            set
-            {
-                SetValue(ref isSelected, value);
-                SelectionChanged?.Invoke();
-            }
-        }
-
-        public Action SelectionChanged { get; set; }
-    }
-
-    /// <summary>One disk: how full it is and its games, the biggest first.</summary>
-    public class StorageDiskCard
-    {
-        public string Title { get; set; }
-        public string FreeText { get; set; }
-        public GridLength GamesLength { get; set; }
-        public GridLength OtherLength { get; set; }
-        public GridLength FreeLength { get; set; }
-        public string GamesLegend { get; set; }
-        public string OtherLegend { get; set; }
-        public string FreeLegend { get; set; }
-        public string ToolTip { get; set; }
-        public List<StorageRow> Rows { get; set; }
-        public bool HasRows => Rows?.Count > 0;
-    }
-
     /// <summary>
     /// The page of the downloads: what is installing now, from any store, and the room of each disk with the
     /// installed games by size, to free space without opening any store.
@@ -113,30 +33,20 @@ namespace Playnite.DesktopApp.ViewModels
         private readonly DesktopAppViewModel main;
         private readonly DispatcherTimer refreshTimer;
         private readonly HashSet<Guid> measuredGames = new HashSet<Guid>();
-        private bool isOpen;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
         private bool measuring;
         private bool wholePage;
         private CancellationTokenSource removal;
 
-        private List<ActiveDownload> active = new List<ActiveDownload>();
-        public List<ActiveDownload> Active
-        {
-            get => active;
-            set
-            {
-                SetValue(ref active, value);
-                OnPropertyChanged(nameof(HasActive));
-            }
-        }
+        // The lists are always the same ones: what changes on the page changes row by row.
+        public ObservableCollection<ActiveDownload> Active { get; } = new ObservableCollection<ActiveDownload>();
 
-        public bool HasActive => active?.Count > 0;
+        public bool HasActive => Active.Count > 0;
 
-        private List<StorageDiskCard> disks = new List<StorageDiskCard>();
-        public List<StorageDiskCard> Disks
-        {
-            get => disks;
-            set => SetValue(ref disks, value);
-        }
+        public ObservableCollection<StorageDiskCard> Disks { get; } = new ObservableCollection<StorageDiskCard>();
+
+        /// <summary>The disks as last read, to filter them again without reading.</summary>
+        private StorageReading disksRead;
 
         private string selectionText;
         public string SelectionText
@@ -204,49 +114,72 @@ namespace Playnite.DesktopApp.ViewModels
                 refreshTimer.Stop();
                 var everything = wholePage;
                 wholePage = false;
-                if (isOpen && !main.IsDisposing)
+                if (gate.IsShown && !main.IsDisposing)
                 {
+                    RefreshActive();
                     if (everything)
                     {
-                        Refresh();
-                    }
-                    else
-                    {
-                        RefreshActive();
+                        RefreshQueue();
+                        Build();
                     }
                 }
             };
         }
 
+        /// <summary>
+        /// The page is opened: what it had is there at once. The disks, the updates of Steam and what stayed
+        /// behind don't tell when they change, so they're read again apart, and only what differs takes its place.
+        /// </summary>
         public void OnShown()
         {
-            isOpen = true;
-            if (main.Database?.Games != null)
+            if (main.Database?.Games == null || !gate.Open())
             {
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-                main.Database.Games.ItemUpdated += Games_ItemUpdated;
+                return;
             }
 
-            DirectInstallProgress.Changed -= DirectInstallProgress_Changed;
-            DirectInstallProgress.Changed += DirectInstallProgress_Changed;
-            InstallQueue.Changed -= InstallQueue_Changed;
-            InstallQueue.Changed += InstallQueue_Changed;
-            Refresh();
+            Watch(true);
+            RefreshActive();
+            RefreshQueue();
+            Build();
+            leftoversDirty = false;
             FindLeftovers();
         }
 
         public void OnHidden()
         {
-            isOpen = false;
+            gate.Hide();
             refreshTimer.Stop();
-            if (main.Database?.Games != null)
-            {
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-            }
+            Watch(false);
+            leftoverMeasure?.Cancel();
+        }
 
+        private void Watch(bool on)
+        {
+            gate.Outdated -= Gate_Outdated;
             DirectInstallProgress.Changed -= DirectInstallProgress_Changed;
             InstallQueue.Changed -= InstallQueue_Changed;
-            leftoverMeasure?.Cancel();
+            var games = main.Database?.Games;
+            if (games != null)
+            {
+                games.ItemCollectionChanged -= Games_ItemCollectionChanged;
+                games.ItemUpdated -= Games_ItemUpdated;
+            }
+
+            if (!on)
+            {
+                return;
+            }
+
+            gate.Outdated += Gate_Outdated;
+            DirectInstallProgress.Changed += DirectInstallProgress_Changed;
+            InstallQueue.Changed += InstallQueue_Changed;
+            games.ItemCollectionChanged += Games_ItemCollectionChanged;
+            games.ItemUpdated += Games_ItemUpdated;
+        }
+
+        private void Gate_Outdated(object sender, EventArgs e)
+        {
+            RefreshSoon(true);
         }
 
         private void RefreshSoon(bool everything)
@@ -261,19 +194,28 @@ namespace Playnite.DesktopApp.ViewModels
             }));
         }
 
+        private void Games_ItemCollectionChanged(object sender, ItemCollectionChangedEventArgs<Game> e)
+        {
+            leftoversDirty = true;
+            gate.Invalidate();
+        }
+
+        /// <summary>What a change of a game can change on the page.</summary>
+        private static bool ShowsOtherwise(Game old, Game now)
+        {
+            return old.IsInstalled != now.IsInstalled || old.IsInstalling != now.IsInstalling || old.IsUninstalling != now.IsUninstalling ||
+                old.Name != now.Name || old.InstallDirectory != now.InstallDirectory || old.InstallSize != now.InstallSize ||
+                old.LastActivity != now.LastActivity || old.SourceId != now.SourceId || old.PluginId != now.PluginId ||
+                old.Roms.HasItems() != now.Roms.HasItems();
+        }
+
         private void Games_ItemUpdated(object sender, ItemUpdatedEventArgs<Game> e)
         {
-            // Installed or not changes the disks; the rest only the list of what's in progress or one size. Either can
-            // make a folder that stayed behind belong to a game again, or the other way round.
-            if (e.UpdatedItems.Any(a => a.OldData.IsInstalled != a.NewData.IsInstalled || a.OldData.IsUninstalling != a.NewData.IsUninstalling))
+            // Installed or not can make a folder that stayed behind belong to a game again, or the other way round.
+            if (e.UpdatedItems.Any(a => a.OldData.IsInstalled != a.NewData.IsInstalled || a.OldData.IsUninstalling != a.NewData.IsUninstalling ||
+                a.OldData.IsInstalling != a.NewData.IsInstalling))
             {
                 leftoversDirty = true;
-                RefreshSoon(true);
-            }
-            else if (e.UpdatedItems.Any(a => a.OldData.IsInstalling != a.NewData.IsInstalling))
-            {
-                leftoversDirty = true;
-                RefreshSoon(true);
             }
 
             var sizes = e.UpdatedItems.Where(a => a.OldData.InstallSize != a.NewData.InstallSize).Select(a => a.NewData).ToList();
@@ -283,7 +225,7 @@ namespace Playnite.DesktopApp.ViewModels
                 {
                     foreach (var game in sizes)
                     {
-                        var row = Disks.SelectMany(a => a.Rows ?? new List<StorageRow>()).FirstOrDefault(a => a.Game.Id == game.Id);
+                        var row = Disks.SelectMany(a => a.Shown).FirstOrDefault(a => a.Game.Id == game.Id);
                         if (row != null)
                         {
                             row.Size = (long)Math.Min(game.InstallSize ?? 0, long.MaxValue);
@@ -292,6 +234,11 @@ namespace Playnite.DesktopApp.ViewModels
 
                     UpdateSelection();
                 }));
+            }
+
+            if (e.UpdatedItems.Any(a => ShowsOtherwise(a.OldData, a.NewData)))
+            {
+                gate.Invalidate();
             }
         }
 
@@ -371,8 +318,8 @@ namespace Playnite.DesktopApp.ViewModels
                 return;
             }
 
-            var findEntry = GetEntryFinder();
-            Active = main.Database.Games.
+            var finder = new Lazy<Func<Guid, GamesCollectionViewEntry>>(GetEntryFinder);
+            var found = main.Database.Games.
                 Where(a => a.IsInstalling || a.IsUninstalling).
                 OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).
                 Select(a =>
@@ -398,7 +345,7 @@ namespace Playnite.DesktopApp.ViewModels
                     return new ActiveDownload
                     {
                         Game = a,
-                        Entry = findEntry(a.Id),
+                        Entry = finder.Value(a.Id),
                         StoreName = GetStoreName(a),
                         StateText = state,
                         HasPercent = !a.IsUninstalling && percent != null,
@@ -406,8 +353,18 @@ namespace Playnite.DesktopApp.ViewModels
                     };
                 }).
                 ToList();
+
+            var had = HasActive;
+            PageRefreshGate.Merge(Active, found, (a, b) => a.SameAs(b));
+            if (had != HasActive)
+            {
+                // The list hides itself by its count, which only tells a change of the property.
+                OnPropertyChanged(nameof(HasActive));
+                OnPropertyChanged(nameof(Active));
+            }
         }
 
+        /// <summary>Something done from the page, or asked for with its button: everything is looked at again.</summary>
         public void Refresh()
         {
             if (main.Database?.Games == null)
@@ -417,90 +374,86 @@ namespace Playnite.DesktopApp.ViewModels
 
             RefreshActive();
             RefreshQueue();
-            RefreshUpdates();
-            var findEntry = GetEntryFinder();
-            var games = main.Database.Games.ToList();
-            var selected = new HashSet<Guid>(Disks.SelectMany(a => a.Rows ?? new List<StorageRow>()).Where(a => a.IsSelected).Select(a => a.Game.Id));
-            var forgottenSince = DateTime.Now - ForgottenAfter;
-            var installed = games.Where(a => a.IsInstalled && !a.IsUninstalling && !a.InstallDirectory.IsNullOrWhiteSpace() && !a.Roms.HasItems()).ToList();
-            var folders = new Dictionary<Guid, string>();
-            foreach (var game in installed)
+            gate.Invalidate();
+            Build();
+        }
+
+        /// <summary>What is read apart from the window.</summary>
+        private class Reading
+        {
+            public StorageReading Disks;
+            public List<SteamPendingUpdate> Updates;
+            public Dictionary<string, Game> SteamGames;
+        }
+
+        private async void Build()
+        {
+            try
             {
-                try
-                {
-                    folders[game.Id] = game.ExpandVariables(game.InstallDirectory, true);
-                }
-                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                {
-                    logger.Debug(e, $"Failed to read the folder of {game.Name}.");
-                }
+                await gate.RefreshAsync(() => $"{Localization.CurrentLanguage}|{DateTime.Today:d}", Read, Show);
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, "Failed to read the page of the downloads.");
+            }
+        }
+
+        private Task<Reading> Read()
+        {
+            var database = main.Database;
+            var noStore = ResourceProvider.GetString("LOCAtrioStorageNoStore");
+            var stores = new Dictionary<Guid, string>();
+            foreach (var plugin in main.Extensions?.LibraryPlugins ?? new List<Playnite.SDK.Plugins.LibraryPlugin>())
+            {
+                stores[plugin.Id] = plugin.Name;
             }
 
-            var storageGames = installed.
-                Where(a => folders.ContainsKey(a.Id)).
-                Select(a => new StorageGame { GameId = a.Id, Name = a.Name, Folder = folders[a.Id], Size = (long)Math.Min(a.InstallSize ?? 0, long.MaxValue) }).
-                ToList();
-            var byId = installed.ToDictionary(a => a.Id);
-            var now = DateTime.Now;
-
-            // The uninstallers that Windows knows, read once for the whole page and only if a game needs them.
-            List<WindowsUninstallEntry> registered = null;
-            List<WindowsUninstallEntry> readRegistered() => registered ?? (registered = WindowsUninstallEntries.Read());
-
-            var cards = new List<StorageDiskCard>();
-            foreach (var disk in Storage.Build(storageGames, Storage.ReadDisks()))
+            return Task.Run(() =>
             {
-                var used = Math.Max(1, disk.Total);
-                var label = disk.Label.IsNullOrWhiteSpace() ? disk.Root.TrimEnd('\\') : $"{disk.Root.TrimEnd('\\')}  {disk.Label}";
-                cards.Add(new StorageDiskCard
+                var games = database.Games.ToList();
+                return new Reading
                 {
-                    Title = label,
-                    FreeText = string.Format(
-                        ResourceProvider.GetString("LOCAtrioStorageFreeOf"),
-                        DirectUninstall.FormatSize(disk.Free),
-                        DirectUninstall.FormatSize(disk.Total)),
-                    GamesLength = new GridLength(disk.GamesSize / (double)used, GridUnitType.Star),
-                    OtherLength = new GridLength(disk.OtherSize / (double)used, GridUnitType.Star),
-                    FreeLength = new GridLength(disk.Free / (double)used, GridUnitType.Star),
-                    GamesLegend = string.Format(ResourceProvider.GetString("LOCAtrioStorageGamesLegend"), DirectUninstall.FormatSize(disk.GamesSize)),
-                    OtherLegend = string.Format(ResourceProvider.GetString("LOCAtrioStorageOtherLegend"), DirectUninstall.FormatSize(disk.OtherSize)),
-                    FreeLegend = string.Format(ResourceProvider.GetString("LOCAtrioStorageFreeLegend"), DirectUninstall.FormatSize(disk.Free)),
-                    ToolTip = string.Format(
-                        ResourceProvider.GetString("LOCAtrioStorageDiskTip"),
-                        label,
-                        DirectUninstall.FormatSize(disk.GamesSize),
-                        DirectUninstall.FormatSize(disk.OtherSize),
-                        DirectUninstall.FormatSize(disk.Free)),
-                    // The whole disk counts in its bar; with the filter, the list only has what isn't played anymore.
-                    Rows = disk.Games.Where(a => !OnlyForgotten || IsForgotten(byId[a.GameId], forgottenSince)).Select(a =>
-                    {
-                        var game = byId[a.GameId];
-                        var row = new StorageRow
-                        {
-                            Game = game,
-                            Entry = findEntry(game.Id),
-                            StoreName = GetStoreName(game),
-                            LastPlayedText = GetLastPlayedText(game.LastActivity, now),
-                            Folder = a.Folder,
-                            IsDirect = DirectUninstall.IsDirect(game, readRegistered),
-                            Size = a.Size,
-                            Measured = measuredGames.Contains(game.Id) || game.InstallSize != null
-                        };
-                        row.IsSelected = selected.Contains(game.Id);
-                        row.SelectionChanged = UpdateSelection;
-                        return row;
-                    }).ToList()
-                });
-            }
+                    Disks = StoragePage.Read(games, Storage.ReadDisks,
+                        a => a.Source?.Name ?? (stores.TryGetValue(a.PluginId, out var name) ? name : noStore)),
+                    Updates = SteamUpdates.GetPending(),
+                    SteamGames = games.Where(a => a.PluginId == SteamContent.SteamPluginId).GroupBy(a => a.GameId ?? string.Empty).ToDictionary(a => a.Key, a => a.First())
+                };
+            });
+        }
 
-            Disks = cards;
-            UpdateSelection();
+        private void Show(Reading reading)
+        {
+            disksRead = reading.Disks;
+            ShowUpdates(reading.Updates, reading.SteamGames);
+            ShowDisks();
             MeasureMissing();
-            if (leftoversDirty && isOpen)
+            if (leftoversDirty)
             {
                 leftoversDirty = false;
                 FindLeftovers();
             }
+        }
+
+        private void ShowDisks()
+        {
+            if (disksRead == null)
+            {
+                return;
+            }
+
+            var finder = new Lazy<Func<Guid, GamesCollectionViewEntry>>(GetEntryFinder);
+            var forgottenSince = DateTime.Now - ForgottenAfter;
+            StoragePage.Apply(Disks, disksRead, new StorageLook
+            {
+                Entry = id => finder.Value(id),
+                WasMeasured = measuredGames.Contains,
+                Include = a => !OnlyForgotten || IsForgotten(a.Game, forgottenSince),
+                LastPlayedText = GetLastPlayedText,
+                Now = DateTime.Now,
+                Language = Localization.CurrentLanguage,
+                SelectionChanged = UpdateSelection
+            });
+            UpdateSelection();
         }
 
         /// <summary>Games without a size yet are measured once, in the background, one after the other.</summary>
@@ -511,7 +464,7 @@ namespace Playnite.DesktopApp.ViewModels
                 return;
             }
 
-            var missing = Disks.SelectMany(a => a.Rows).Where(a => a.Size <= 0 && !a.Measured && !measuredGames.Contains(a.Game.Id)).ToList();
+            var missing = Disks.SelectMany(a => a.Shown).Where(a => a.Size <= 0 && !a.Measured && !measuredGames.Contains(a.Game.Id)).ToList();
             if (missing.Count == 0)
             {
                 return;
@@ -523,7 +476,7 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 foreach (var row in missing)
                 {
-                    if (!isOpen || main.IsDisposing)
+                    if (!gate.IsShown || main.IsDisposing)
                     {
                         break;
                     }
@@ -559,15 +512,15 @@ namespace Playnite.DesktopApp.ViewModels
 
             // The new sizes move the bar of the disk, what's left for the rest and the order of the list: the page is
             // made once more, without measuring again what's already measured.
-            if (measuredAny && isOpen && !main.IsDisposing)
+            if (measuredAny && !main.IsDisposing)
             {
-                RefreshSoon(true);
+                gate.Invalidate();
             }
         }
 
         private void UpdateSelection()
         {
-            var rows = Disks.SelectMany(a => a.Rows ?? new List<StorageRow>()).Where(a => a.IsSelected).ToList();
+            var rows = Disks.SelectMany(a => a.Shown).Where(a => a.IsSelected).ToList();
             HasSelection = rows.Count > 0;
             SelectionText = rows.Count == 0 ? null : string.Format(
                 ResourceProvider.GetString(rows.Count == 1 ? "LOCAtrioStorageSelectedOne" : "LOCAtrioStorageSelected"),
@@ -577,7 +530,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void SetSelection(bool value)
         {
-            foreach (var row in Disks.SelectMany(a => a.Rows ?? new List<StorageRow>()))
+            foreach (var row in Disks.SelectMany(a => a.Shown))
             {
                 row.IsSelected = value;
             }
@@ -593,7 +546,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void UninstallSelected()
         {
-            Uninstall(Disks.SelectMany(a => a.Rows ?? new List<StorageRow>()).Where(a => a.IsSelected).ToList());
+            Uninstall(Disks.SelectMany(a => a.Shown).Where(a => a.IsSelected).ToList());
         }
 
         /// <summary>

@@ -45,6 +45,23 @@ namespace Playnite.Atrio
             }
         }
 
+        /// <summary>
+        /// The page is being opened and also shows things that don't tell when they change (disks, programs, files
+        /// of others): the next refresh looks at everything again. Returns false when it was already open, so an
+        /// opening told twice looks only once.
+        /// </summary>
+        public bool Open()
+        {
+            if (shown)
+            {
+                return false;
+            }
+
+            Invalidate();
+            Show();
+            return true;
+        }
+
         /// <summary>The page is on screen. It also starts watching the union of copies.</summary>
         public void Show()
         {
@@ -157,14 +174,21 @@ namespace Playnite.Atrio
             var used = new bool[shown.Count];
             for (var i = 0; i < built.Count; i++)
             {
-                for (var j = 0; j < used.Length; j++)
+                // Mostly nothing moved: the item at the same place is looked at first, so a long list that stays
+                // the same costs one comparison per item.
+                var found = i < used.Length && !used[i] && same(shown[i], built[i]) ? i : -1;
+                for (var j = 0; found < 0 && j < used.Length; j++)
                 {
                     if (!used[j] && same(shown[j], built[i]))
                     {
-                        used[j] = true;
-                        kept[i] = shown[j];
-                        break;
+                        found = j;
                     }
+                }
+
+                if (found >= 0)
+                {
+                    used[found] = true;
+                    kept[i] = shown[found];
                 }
             }
 

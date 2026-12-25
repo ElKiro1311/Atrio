@@ -196,7 +196,7 @@
 
                                                 <TextBlock Text="{DynamicResource LOCAtrioStorageNoGames}" Style="{DynamicResource AtrioCaption}" Margin="0,2,0,6"
                                                            Visibility="{Binding HasRows, Converter={StaticResource InvertedBooleanToVisibilityConverter}}" />
-                                                <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                                                <ItemsControl ItemsSource="{Binding Shown}" Focusable="False">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
                                                             <Border x:Name="Row" CornerRadius="6" Padding="6,5,6,5" Background="Transparent">

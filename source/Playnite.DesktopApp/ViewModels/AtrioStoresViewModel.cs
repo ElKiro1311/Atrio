@@ -8,46 +8,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Threading;
 
 namespace Playnite.DesktopApp.ViewModels
 {
-    public class StoreCard
-    {
-        public string Name { get; set; }
-        public object Icon { get; set; }
-        public LibraryPlugin Plugin { get; set; }
-        public string AddonId { get; set; }
-        public string Description { get; set; }
-        public string StatsText { get; set; }
-        public string ClientText { get; set; }
-        public bool ClientInstalled { get; set; }
-        public bool HasSettings { get; set; }
-        public string GamesText { get; set; }
-        public string InstalledText { get; set; }
-        public int GamesCount { get; set; }
-        public bool NeedsDownload { get; set; }
-        public string ActionText { get; set; }
-        public System.Windows.Media.Brush CardBrush { get; set; }
-        public System.Windows.Media.Brush ColorBrush { get; set; }
-    }
-
-    public class EmulatorCard
-    {
-        public Emulator Emulator { get; set; }
-        public string Name { get; set; }
-        public object Icon { get; set; }
-        public string GamesText { get; set; }
-        public string FolderText { get; set; }
-        public System.Windows.Media.Brush CardBrush { get; set; }
-    }
-
-    public class StorePriorityItem
-    {
-        public Guid PluginId { get; set; }
-        public string Name { get; set; }
-        public object Icon { get; set; }
-    }
-
     /// <summary>An extension of the browser on the page of the stores, with its switch.</summary>
     public class BrowserExtensionItem : ObservableObject
     {
@@ -156,44 +121,43 @@ namespace Playnite.DesktopApp.ViewModels
 
     public class StoresViewModel : ObservableObject
     {
+        /// <summary>What was read of the library and of the folders of the add-ons, apart from the window.</summary>
+        private class Reading
+        {
+            public Dictionary<Guid, int> Games = new Dictionary<Guid, int>();
+            public Dictionary<Guid, int> Installed = new Dictionary<Guid, int>();
+            public Dictionary<Guid, int> Emulated;
+            public List<Emulator> Emulators;
+            public List<ExtensionManifest> Addons;
+            public string RetroAchievementsUser;
+        }
+
+        private static readonly ILogger logger = LogManager.GetLogger();
         private readonly DesktopAppViewModel main;
+        private readonly Dispatcher dispatcher;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
+
+        // The program of a store is the business of its add-on, which can take long or fail.
+        private readonly OutsideChecks<Guid, StoreClientState> clients = new OutsideChecks<Guid, StoreClientState>(StoreClientState.Missing);
+        private Task asked = Task.CompletedTask;
+
+        /// <summary>What the cards on screen were made from: the same again makes nothing.</summary>
+        private string made;
 
         private List<BrowserExtensionItem> browserExtensionItems;
         public List<BrowserExtensionItem> BrowserExtensionItems =>
             browserExtensionItems ?? (browserExtensionItems = BrowserExtensions.Catalog.Select(a => new BrowserExtensionItem(main, a)).ToList());
 
-        private List<StoreCard> stores;
-        public List<StoreCard> Stores
-        {
-            get => stores;
-            set => SetValue(ref stores, value);
-        }
+        // What the page shows changes card by card: the lists themselves are always the same ones.
+        public ObservableCollection<StoreCard> Stores { get; } = new ObservableCollection<StoreCard>();
 
-        private List<StoreCard> disabledStores;
-        public List<StoreCard> DisabledStores
-        {
-            get => disabledStores;
-            set
-            {
-                SetValue(ref disabledStores, value);
-                OnPropertyChanged(nameof(HasDisabledStores));
-            }
-        }
+        public ObservableCollection<StoreCard> DisabledStores { get; } = new ObservableCollection<StoreCard>();
 
-        public bool HasDisabledStores => DisabledStores?.Count > 0;
+        public bool HasDisabledStores => DisabledStores.Count > 0;
 
-        private List<EmulatorCard> emulators;
-        public List<EmulatorCard> Emulators
-        {
-            get => emulators;
-            set
-            {
-                SetValue(ref emulators, value);
-                OnPropertyChanged(nameof(HasEmulators));
-            }
-        }
+        public ObservableCollection<EmulatorCard> Emulators { get; } = new ObservableCollection<EmulatorCard>();
 
-        public bool HasEmulators => Emulators?.Count > 0;
+        public bool HasEmulators => Emulators.Count > 0;
 
         public string EmulatorsIntro => string.Format(ResourceProvider.GetString("LOCAtrioEmulatorsIntro"), Playnite.Emulators.Emulation.Definitions.Count);
 
@@ -520,6 +484,7 @@ namespace Playnite.DesktopApp.ViewModels
         public StoresViewModel(DesktopAppViewModel main)
         {
             this.main = main;
+            dispatcher = Dispatcher.CurrentDispatcher;
             PcSync.Changed += PcSync_Changed;
             OpenClientCommand = new RelayCommand<StoreCard>(a => a?.Plugin?.Client?.Open());
             ConfigureCommand = new RelayCommand<StoreCard>(a =>
@@ -654,78 +619,39 @@ namespace Playnite.DesktopApp.ViewModels
                 unifier.CollapsedCopiesCount.ToString("N0", Localization.ApplicationLanguageCultureInfo));
         }
 
+        /// <summary>
+        /// The page is on screen: what it had is there at once, and what changed meanwhile, in the library or
+        /// outside Atrio, takes its place when it has been read.
+        /// </summary>
+        public void Open()
+        {
+            if (main.Database?.Games == null || !gate.Open())
+            {
+                return;
+            }
+
+            Watch(true);
+            AskClients();
+            NotifySettings();
+            Build();
+        }
+
+        public void Close()
+        {
+            gate.Hide();
+            Watch(false);
+        }
+
+        /// <summary>Something done from the page changed what it shows.</summary>
         public void Refresh()
         {
-            var counts = new Dictionary<Guid, int>();
-            var installedCounts = new Dictionary<Guid, int>();
-            foreach (var game in main.Database.Games)
-            {
-                counts.TryGetValue(game.PluginId, out var count);
-                counts[game.PluginId] = count + 1;
-                if (game.IsInstalled)
-                {
-                    installedCounts.TryGetValue(game.PluginId, out var installed);
-                    installedCounts[game.PluginId] = installed + 1;
-                }
-            }
+            gate.Invalidate();
+            NotifySettings();
+        }
 
-            var cards = new List<StoreCard>();
-            foreach (var plugin in main.Extensions.LibraryPlugins.OrderBy(a => GameUnifier.Current.GetStoreRank(a.Id, a.Name)).ThenBy(a => a.Name))
-            {
-                counts.TryGetValue(plugin.Id, out var games);
-                installedCounts.TryGetValue(plugin.Id, out var installed);
-                var hasClient = plugin.Client != null;
-                var clientInstalled = false;
-                try
-                {
-                    clientInstalled = hasClient && plugin.Client.IsInstalled;
-                }
-                catch
-                {
-                    // A broken client check of one add-on must not take the whole page down.
-                }
-
-                cards.Add(new StoreCard
-                {
-                    Name = plugin.Name,
-                    Plugin = plugin,
-                    GamesCount = games,
-                    GamesText = games.ToString("N0", Localization.ApplicationLanguageCultureInfo),
-                    InstalledText = string.Format(ResourceProvider.GetString("LOCAtrioInstalledCount"), installed.ToString("N0", Localization.ApplicationLanguageCultureInfo)),
-                    CardBrush = StoreBranding.GetCardBrush(plugin.Name),
-                    ColorBrush = StoreBranding.GetBrush(plugin.Name),
-                    Icon = plugin.LibraryIcon == null ? null : ImageSourceManager.GetImage(plugin.LibraryIcon, true),
-                    StatsText = string.Format(
-                        ResourceProvider.GetString("LOCAtrioStoreStats"),
-                        games.ToString("N0", Localization.ApplicationLanguageCultureInfo),
-                        installed.ToString("N0", Localization.ApplicationLanguageCultureInfo)),
-                    ClientInstalled = clientInstalled,
-                    ClientText = ResourceProvider.GetString(!hasClient ? "LOCAtrioClientNone" : clientInstalled ? "LOCAtrioClientInstalled" : "LOCAtrioClientMissing"),
-                    HasSettings = true
-                });
-            }
-
-            Stores = cards;
-            DisabledStores = GetDisabledStores();
-            Emulators = GetEmulators();
-            var raUser = AchievementsAccounts.GetRetroAchievementsUser();
-            RetroAchievementsText = raUser.IsNullOrEmpty() ?
-                ResourceProvider.GetString("LOCAtrioRaNotConnected") :
-                string.Format(ResourceProvider.GetString("LOCAtrioRaConnected"), raUser);
-
-            Priority.Clear();
-            var unifier = GameUnifier.Current;
-            foreach (var plugin in main.Extensions.LibraryPlugins.OrderBy(a => unifier.GetStoreRank(a.Id, a.Name)).ThenBy(a => a.Name))
-            {
-                Priority.Add(new StorePriorityItem
-                {
-                    PluginId = plugin.Id,
-                    Name = plugin.Name,
-                    Icon = plugin.LibraryIcon == null ? null : ImageSourceManager.GetImage(plugin.LibraryIcon, true)
-                });
-            }
-
-            UpdateSummary();
+        private void NotifySettings()
+        {
+            // Changed in the settings, not here: the switches read them again.
             OnPropertyChanged(nameof(UnifyDuplicates));
             OnPropertyChanged(nameof(AskStoreOnStart));
             OnPropertyChanged(nameof(DirectInstall));
@@ -735,35 +661,159 @@ namespace Playnite.DesktopApp.ViewModels
             OnPropertyChanged(nameof(LastLibraryCheckText));
         }
 
-        private List<StoreCard> GetDisabledStores()
+        private void Watch(bool on)
         {
-            var result = new List<StoreCard>();
-            var installed = ExtensionFactory.GetInstalledManifests();
-            foreach (var addon in installed)
+            gate.Outdated -= Gate_Outdated;
+            var database = main.Database;
+            if (database?.Games == null)
             {
-                if (addon.Type == ExtensionType.GameLibrary && main.AppSettings.DisabledPlugins?.Contains(addon.Id) == true)
-                {
-                    result.Add(new StoreCard
-                    {
-                        Name = System.Text.RegularExpressions.Regex.Replace(
-                            addon.Name, @"\s*(library|importer|integration|plugin)", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim(),
-                        AddonId = addon.Id,
-                        Icon = addon.Icon.IsNullOrEmpty() ? null : ImageSourceManager.GetImage(System.IO.Path.Combine(addon.DirectoryPath, addon.Icon), true),
-                        Description = addon.Author,
-                        ActionText = ResourceProvider.GetString("LOCAtrioEnable")
-                    });
-                }
+                return;
             }
 
-            result.AddRange(AtrioInfo.OnlineStores.Where(a => !installed.Any(b => b.Id == a.AddonId)).Select(a => new StoreCard
+            database.Games.ItemCollectionChanged -= Games_Changed;
+            database.Games.ItemUpdated -= Games_Updated;
+            database.Emulators.ItemCollectionChanged -= Emulators_Changed;
+            database.Emulators.ItemUpdated -= Emulators_Updated;
+            if (on)
             {
-                Name = a.Name,
-                AddonId = a.AddonId,
-                NeedsDownload = true,
-                ActionText = ResourceProvider.GetString("LOCAtrioStoreDownload")
-            }));
+                gate.Outdated += Gate_Outdated;
+                database.Games.ItemCollectionChanged += Games_Changed;
+                database.Games.ItemUpdated += Games_Updated;
+                database.Emulators.ItemCollectionChanged += Emulators_Changed;
+                database.Emulators.ItemUpdated += Emulators_Updated;
+            }
+        }
 
-            return result.OrderBy(a => a.Name).ToList();
+        private void Games_Changed(object sender, ItemCollectionChangedEventArgs<Game> e) => gate.Invalidate();
+
+        private void Games_Updated(object sender, ItemUpdatedEventArgs<Game> e) => gate.Invalidate();
+
+        private void Emulators_Changed(object sender, ItemCollectionChangedEventArgs<Emulator> e) => gate.Invalidate();
+
+        private void Emulators_Updated(object sender, ItemUpdatedEventArgs<Emulator> e) => gate.Invalidate();
+
+        private void Gate_Outdated(object sender, EventArgs e)
+        {
+            dispatcher.BeginInvoke(new Action(Build), DispatcherPriority.Background);
+        }
+
+        private async void Build()
+        {
+            try
+            {
+                await gate.RefreshAsync(() => Localization.CurrentLanguage, Read, Show);
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, "Failed to read the page of the stores.");
+            }
+        }
+
+        private void AskClients()
+        {
+            var plugins = main.Extensions.LibraryPlugins.ToList();
+            asked = Task.Run(() => Task.WhenAll(plugins.Select(plugin => clients.Ask(
+                plugin.Id,
+                () => StoresPage.AskClient(plugin),
+                () => dispatcher.BeginInvoke(new Action(ShowClients))))));
+        }
+
+        private async Task<Reading> Read()
+        {
+            var database = main.Database;
+            var first = Stores.Count == 0;
+            var reading = await Task.Run(() =>
+            {
+                var games = database.Games.ToList();
+                var result = new Reading
+                {
+                    Emulated = StoresPage.CountEmulated(games),
+                    Emulators = database.Emulators.ToList(),
+                    Addons = ExtensionFactory.GetInstalledManifests().ToList(),
+                    RetroAchievementsUser = AchievementsAccounts.GetRetroAchievementsUser()
+                };
+                StoresPage.CountGames(games, result.Games, result.Installed);
+                return result;
+            });
+
+            // The first cards wait a moment for the programs of the stores, never for a slow one.
+            if (first)
+            {
+                await Task.WhenAny(asked, Task.Delay(300));
+            }
+
+            return reading;
+        }
+
+        private void Show(Reading reading)
+        {
+            var unifier = GameUnifier.Current;
+            var plugins = main.Extensions.LibraryPlugins.OrderBy(a => unifier.GetStoreRank(a.Id, a.Name)).ThenBy(a => a.Name).ToList();
+            var disabled = main.AppSettings.DisabledPlugins;
+            var games = plugins.Select(a =>
+            {
+                reading.Games.TryGetValue(a.Id, out var count);
+                reading.Installed.TryGetValue(a.Id, out var installed);
+                return $"{a.Id} {count} {installed}";
+            });
+            var addons = reading.Addons.Select(a => $"{a.Id} {a.Name} {a.Version} {disabled?.Contains(a.Id)}");
+            var emulators = reading.Emulators.Select(a =>
+            {
+                reading.Emulated.TryGetValue(a.Id, out var count);
+                return $"{a.Id} {a.Name} {a.InstallDir} {count}";
+            });
+            var from = string.Join("|", games.Concat(addons).Concat(emulators)) + "|" + Localization.CurrentLanguage;
+            if (from != made)
+            {
+                var cards = StoresPage.BuildCards(plugins, reading.Games, reading.Installed,
+                    a => clients.TryGet(a.Id, out var state) ? state : StoreClientState.Unknown);
+                PageRefreshGate.Merge(Stores, cards, (a, b) => a.SameAs(b));
+
+                var hadDisabled = HasDisabledStores;
+                PageRefreshGate.Merge(DisabledStores, StoresPage.BuildDisabled(reading.Addons, disabled), (a, b) => a.SameAs(b));
+                if (hadDisabled != HasDisabledStores)
+                {
+                    OnPropertyChanged(nameof(HasDisabledStores));
+                }
+
+                var hadEmulators = HasEmulators;
+                PageRefreshGate.Merge(Emulators, StoresPage.BuildEmulators(reading.Emulators, reading.Emulated), (a, b) => a.SameAs(b));
+                if (hadEmulators != HasEmulators)
+                {
+                    OnPropertyChanged(nameof(HasEmulators));
+                }
+
+                PageRefreshGate.Merge(Priority, StoresPage.BuildPriority(plugins), (a, b) => a.SameAs(b));
+                made = from;
+            }
+
+            ShowClients();
+            var account = reading.RetroAchievementsUser.IsNullOrEmpty() ?
+                ResourceProvider.GetString("LOCAtrioRaNotConnected") :
+                string.Format(ResourceProvider.GetString("LOCAtrioRaConnected"), reading.RetroAchievementsUser);
+            if (RetroAchievementsText != account)
+            {
+                RetroAchievementsText = account;
+            }
+
+            UpdateSummary();
+        }
+
+        /// <summary>Puts on the cards what is now known of the program of each store.</summary>
+        private void ShowClients()
+        {
+            if (!gate.IsShown)
+            {
+                return;
+            }
+
+            for (var i = 0; i < Stores.Count; i++)
+            {
+                if (clients.TryGet(Stores[i].Plugin.Id, out var state) && Stores[i].Client != state)
+                {
+                    Stores[i] = StoresPage.WithClient(Stores[i], state);
+                }
+            }
         }
     }
 }

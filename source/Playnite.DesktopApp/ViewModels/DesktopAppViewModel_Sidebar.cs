@@ -508,7 +508,8 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 Icon = "SidebarThemesIcon",
                 Title = Resources.GetString("LOCAtrioThemes"),
-                PlaceAtBottom = true
+                PlaceAtBottom = true,
+                Closed = themesModel.Close
             }, this));
             sideItems.Add(new SidebarWrapperItem(new AtrioSidebarItem(() => OpenAddonsCommand.Execute(null))
             {

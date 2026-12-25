@@ -42,6 +42,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OutsidePlayTests.cs" Link="OutsidePlayTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\WeekSummaryTests.cs" Link="WeekSummaryTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PageRefreshGateTests.cs" Link="PageRefreshGateTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\AtrioPagesTests.cs" Link="AtrioPagesTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\StorageAndCapturesTests.cs" Link="StorageAndCapturesTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\SavesAndTrailersTests.cs" Link="SavesAndTrailersTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\LibraryExtrasTests.cs" Link="LibraryExtrasTests.cs" />

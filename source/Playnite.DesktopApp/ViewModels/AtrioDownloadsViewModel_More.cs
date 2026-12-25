@@ -5,6 +5,7 @@ using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -14,80 +15,6 @@ using System.Windows.Input;
 
 namespace Playnite.DesktopApp.ViewModels
 {
-    /// <summary>A game waiting in the install queue.</summary>
-    public class QueueRow
-    {
-        public Game Game { get; set; }
-        public GamesCollectionViewEntry Entry { get; set; }
-        public string Name { get; set; }
-        public string StoreName { get; set; }
-        public string StateText { get; set; }
-        public bool IsCurrent { get; set; }
-    }
-
-    /// <summary>A game of Steam with an update waiting.</summary>
-    public class UpdateRow
-    {
-        public string AppId { get; set; }
-        public string Name { get; set; }
-        public Game Game { get; set; }
-        public GamesCollectionViewEntry Entry { get; set; }
-        public string StateText { get; set; }
-    }
-
-    /// <summary>A folder that stayed behind after a game went away.</summary>
-    public class LeftoverRow : ObservableObject
-    {
-        public LeftoverFolder Folder { get; set; }
-        public string Name { get; set; }
-        public string KindText { get; set; }
-        public string Path => Folder.Path;
-
-        private long size;
-        public long Size
-        {
-            get => size;
-            set
-            {
-                SetValue(ref size, value);
-                OnPropertyChanged(nameof(SizeText));
-            }
-        }
-
-        private bool measured;
-        public bool Measured
-        {
-            get => measured;
-            set
-            {
-                SetValue(ref measured, value);
-                OnPropertyChanged(nameof(SizeText));
-            }
-        }
-
-        public string SizeText => measured ? DirectUninstall.FormatSize(size) : ResourceProvider.GetString("LOCAtrioStorageMeasuring");
-
-        private string lastUsedText;
-        public string LastUsedText
-        {
-            get => lastUsedText;
-            set => SetValue(ref lastUsedText, value);
-        }
-
-        private bool isSelected;
-        public bool IsSelected
-        {
-            get => isSelected;
-            set
-            {
-                SetValue(ref isSelected, value);
-                SelectionChanged?.Invoke();
-            }
-        }
-
-        public Action SelectionChanged { get; set; }
-    }
-
     public partial class DownloadsViewModel
     {
         /// <summary>The filter of the games that aren't played anymore.</summary>
@@ -107,24 +34,15 @@ namespace Playnite.DesktopApp.ViewModels
             set
             {
                 SetValue(ref onlyForgotten, value);
-                Refresh();
+                ShowDisks();
             }
         }
 
         #region The install queue
 
-        private List<QueueRow> queue = new List<QueueRow>();
-        public List<QueueRow> Queue
-        {
-            get => queue;
-            set
-            {
-                SetValue(ref queue, value);
-                OnPropertyChanged(nameof(HasQueue));
-            }
-        }
+        public ObservableCollection<QueueRow> Queue { get; } = new ObservableCollection<QueueRow>();
 
-        public bool HasQueue => queue?.Count > 0;
+        public bool HasQueue => Queue.Count > 0;
 
         private string queueText;
         public string QueueText
@@ -182,7 +100,7 @@ namespace Playnite.DesktopApp.ViewModels
         {
             Application.Current?.Dispatcher?.BeginInvoke(new Action(() =>
             {
-                if (isOpen)
+                if (gate.IsShown)
                 {
                     RefreshQueue();
                 }
@@ -191,7 +109,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void RefreshQueue()
         {
-            var findEntry = GetEntryFinder();
+            var finder = new Lazy<Func<Guid, GamesCollectionViewEntry>>(GetEntryFinder);
             var current = InstallQueue.Current;
             var startAt = InstallQueue.StartAt;
             var gameOpen = OpenGames.GetOpenGames().Count > 0 || main.GamesEditor?.RunningGames.Count > 0;
@@ -223,7 +141,7 @@ namespace Playnite.DesktopApp.ViewModels
                 rows.Add(new QueueRow
                 {
                     Game = game,
-                    Entry = game == null ? null : findEntry(game.Id),
+                    Entry = game == null ? null : finder.Value(game.Id),
                     Name = game?.Name ?? item.Name,
                     StoreName = game == null ? string.Empty : GetStoreName(game),
                     StateText = state,
@@ -231,7 +149,13 @@ namespace Playnite.DesktopApp.ViewModels
                 });
             }
 
-            Queue = rows;
+            var had = HasQueue;
+            PageRefreshGate.Merge(Queue, rows, (a, b) => a.SameAs(b));
+            if (had != HasQueue)
+            {
+                OnPropertyChanged(nameof(HasQueue));
+            }
+
             QueueText = rows.Count == 0 ? null : string.Format(ResourceProvider.GetString(rows.Count == 1 ? "LOCAtrioQueueCountOne" : "LOCAtrioQueueCount"), rows.Count);
             OnPropertyChanged(nameof(StartLater));
             OnPropertyChanged(nameof(StartHour));
@@ -241,27 +165,17 @@ namespace Playnite.DesktopApp.ViewModels
 
         #region The updates of Steam
 
-        private List<UpdateRow> updates = new List<UpdateRow>();
-        public List<UpdateRow> Updates
-        {
-            get => updates;
-            set
-            {
-                SetValue(ref updates, value);
-                OnPropertyChanged(nameof(HasUpdates));
-            }
-        }
+        public ObservableCollection<UpdateRow> Updates { get; } = new ObservableCollection<UpdateRow>();
 
-        public bool HasUpdates => updates?.Count > 0;
+        public bool HasUpdates => Updates.Count > 0;
 
         public RelayCommand<object> OpenSteamDownloadsCommand => new RelayCommand<object>(_ => SteamUpdates.OpenDownloads());
 
-        private void RefreshUpdates()
+        private void ShowUpdates(List<SteamPendingUpdate> pending, Dictionary<string, Game> steamGames)
         {
-            var findEntry = GetEntryFinder();
+            var finder = new Lazy<Func<Guid, GamesCollectionViewEntry>>(GetEntryFinder);
             var culture = Localization.ApplicationLanguageCultureInfo;
-            var steamGames = main.Database.Games.Where(a => a.PluginId == SteamContent.SteamPluginId).GroupBy(a => a.GameId).ToDictionary(a => a.Key, a => a.First());
-            Updates = SteamUpdates.GetPending().Select(a =>
+            var rows = pending.Select(a =>
             {
                 steamGames.TryGetValue(a.AppId, out var game);
                 string state;
@@ -292,10 +206,17 @@ namespace Playnite.DesktopApp.ViewModels
                     AppId = a.AppId,
                     Name = game?.Name ?? a.Name ?? a.AppId,
                     Game = game,
-                    Entry = game == null ? null : findEntry(game.Id),
+                    Entry = game == null ? null : finder.Value(game.Id),
                     StateText = state
                 };
             }).ToList();
+
+            var had = HasUpdates;
+            PageRefreshGate.Merge(Updates, rows, (a, b) => a.SameAs(b));
+            if (had != HasUpdates)
+            {
+                OnPropertyChanged(nameof(HasUpdates));
+            }
         }
 
         #endregion
@@ -310,18 +231,9 @@ namespace Playnite.DesktopApp.ViewModels
         /// <summary>Something was installed or uninstalled: the list of leftovers is made again with the page.</summary>
         private bool leftoversDirty;
 
-        private List<LeftoverRow> leftovers = new List<LeftoverRow>();
-        public List<LeftoverRow> Leftovers
-        {
-            get => leftovers;
-            set
-            {
-                SetValue(ref leftovers, value);
-                OnPropertyChanged(nameof(HasLeftovers));
-            }
-        }
+        public ObservableCollection<LeftoverRow> Leftovers { get; } = new ObservableCollection<LeftoverRow>();
 
-        public bool HasLeftovers => leftovers?.Count > 0;
+        public bool HasLeftovers => Leftovers.Count > 0;
 
         private string leftoverText;
         public string LeftoverText
@@ -422,13 +334,21 @@ namespace Playnite.DesktopApp.ViewModels
             leftoverMeasure?.Cancel();
             leftoverMeasure = new CancellationTokenSource();
             var token = leftoverMeasure.Token;
-            var games = main.Database.Games.ToList();
-            var claimed = GetClaimedFolders(games);
-            var steamNames = games.Where(a => a.PluginId == SteamContent.SteamPluginId).GroupBy(a => a.GameId).ToDictionary(a => a.Key, a => a.First().Name);
-            var steamInstalled = GetSteamInstalled(games);
+            var database = main.Database;
             try
             {
-                var found = await Task.Run(() => Playnite.Atrio.Leftovers.Find(Playnite.Atrio.Leftovers.ReadSources(claimed, steamInstalled)), token);
+                var found = await Task.Run(() =>
+                {
+                    var games = database.Games.ToList();
+                    var names = games.Where(a => a.PluginId == SteamContent.SteamPluginId).GroupBy(a => a.GameId ?? string.Empty).ToDictionary(a => a.Key, a => a.First().Name);
+                    var folders = Playnite.Atrio.Leftovers.Find(Playnite.Atrio.Leftovers.ReadSources(GetClaimedFolders(games), GetSteamInstalled(games)));
+                    return folders.Select(a => new
+                    {
+                        Folder = a,
+                        Name = a.AppId != null && names.TryGetValue(a.AppId, out var known) ? known : null,
+                        Time = FolderTime(a.Path)
+                    }).ToList();
+                }, token);
 
                 // Another search started meanwhile: its list is the one that counts.
                 if (token.IsCancellationRequested)
@@ -436,47 +356,56 @@ namespace Playnite.DesktopApp.ViewModels
                     return;
                 }
 
-                Leftovers = found.Select(a =>
-                {
-                    var name = a.AppId != null && steamNames.TryGetValue(a.AppId, out var known) ? known :
-                        a.AppId != null ? string.Format(ResourceProvider.GetString("LOCAtrioLeftoverApp"), a.AppId) : a.Name;
-                    return new LeftoverRow { Folder = a, Name = name, KindText = GetKindText(a.Kind), SelectionChanged = UpdateLeftoverSelection };
-                }).ToList();
-                UpdateLeftoverSelection();
-
                 var now = DateTime.Now;
-                foreach (var row in Leftovers.ToList())
+                var rows = new List<LeftoverRow>();
+                var missing = new Dictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in found)
                 {
+                    var folder = item.Folder;
+                    var row = new LeftoverRow
+                    {
+                        Folder = folder,
+                        Name = item.Name ?? (folder.AppId != null ? string.Format(ResourceProvider.GetString("LOCAtrioLeftoverApp"), folder.AppId) : folder.Name),
+                        KindText = GetKindText(folder.Kind),
+                        SelectionChanged = UpdateLeftoverSelection
+                    };
+
+                    // A big folder takes seconds of disk: it's measured again only when it changed.
+                    if (measuredLeftovers.TryGetValue(folder.Path, out var saved) && saved.Item2 == item.Time)
+                    {
+                        SetMeasure(row, saved.Item1, now);
+                    }
+                    else
+                    {
+                        missing[folder.Path] = item.Time;
+                    }
+
+                    rows.Add(row);
+                }
+
+                // The biggest first once everything is measured; meanwhile what was on the page stays where it was.
+                var shownAt = Leftovers.Select((a, i) => new { a.Path, i }).ToDictionary(a => a.Path, a => a.i, StringComparer.OrdinalIgnoreCase);
+                ShowLeftovers(missing.Count == 0 ?
+                    rows.OrderByDescending(a => a.Size).ToList() :
+                    rows.OrderBy(a => shownAt.TryGetValue(a.Path, out var at) ? at : int.MaxValue).ToList());
+
+                foreach (var row in Leftovers.Where(a => missing.ContainsKey(a.Path)).ToList())
+                {
+                    var fresh = await Task.Run(() => Playnite.Atrio.Leftovers.MeasureFolder(row.Path, token), token);
                     if (token.IsCancellationRequested)
                     {
                         return;
                     }
 
-                    // A big folder takes seconds of disk: it's measured again only when it changed.
-                    var time = FolderTime(row.Path);
-                    if (!measuredLeftovers.TryGetValue(row.Path, out var saved) || saved.Item2 != time)
-                    {
-                        var fresh = await Task.Run(() => Playnite.Atrio.Leftovers.MeasureFolder(row.Path, token), token);
-                        if (token.IsCancellationRequested)
-                        {
-                            return;
-                        }
-
-                        saved = Tuple.Create(fresh, time);
-                        measuredLeftovers[row.Path] = saved;
-                    }
-
-                    var measure = saved.Item1;
-                    row.Size = measure.Size;
-                    row.Measured = true;
-                    row.LastUsedText = measure.LastChange == null ? null :
-                        string.Format(ResourceProvider.GetString("LOCAtrioLeftoverChanged"), GetAgeText(measure.LastChange.Value, now));
-
+                    measuredLeftovers[row.Path] = Tuple.Create(fresh, missing[row.Path]);
+                    SetMeasure(row, fresh, now);
                     UpdateLeftoverSelection();
                 }
 
-                // The biggest first, once everything is measured.
-                Leftovers = Leftovers.OrderByDescending(a => a.Size).ToList();
+                if (missing.Count > 0)
+                {
+                    ShowLeftovers(Leftovers.OrderByDescending(a => a.Size).ToList());
+                }
             }
             catch (OperationCanceledException)
             {
@@ -486,6 +415,46 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 logger.Warn(e, "Failed to look for leftovers.");
             }
+        }
+
+        private static void SetMeasure(LeftoverRow row, Playnite.Atrio.Leftovers.Measure measure, DateTime now)
+        {
+            var lastUsed = measure.LastChange == null ? null :
+                string.Format(ResourceProvider.GetString("LOCAtrioLeftoverChanged"), GetAgeText(measure.LastChange.Value, now));
+            if (!row.Measured || row.Size != measure.Size || row.LastUsedText != lastUsed)
+            {
+                row.Size = measure.Size;
+                row.Measured = true;
+                row.LastUsedText = lastUsed;
+            }
+        }
+
+        /// <summary>A folder already on the page keeps its row, and with it its mark.</summary>
+        private void ShowLeftovers(List<LeftoverRow> rows)
+        {
+            var marked = new HashSet<string>(Leftovers.Where(a => a.IsSelected).Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
+            var had = HasLeftovers;
+            PageRefreshGate.Merge(Leftovers, rows, (a, b) => a.SameAs(b), (kept, built) =>
+            {
+                if (built.Measured && !ReferenceEquals(kept, built) && (!kept.Measured || kept.Size != built.Size || kept.LastUsedText != built.LastUsedText))
+                {
+                    kept.Size = built.Size;
+                    kept.Measured = true;
+                    kept.LastUsedText = built.LastUsedText;
+                }
+            });
+
+            foreach (var row in Leftovers.Where(a => !a.IsSelected && marked.Contains(a.Path)))
+            {
+                row.IsSelected = true;
+            }
+
+            if (had != HasLeftovers)
+            {
+                OnPropertyChanged(nameof(HasLeftovers));
+            }
+
+            UpdateLeftoverSelection();
         }
 
         /// <summary>"3 days", "5 months": how long since a folder last changed.</summary>
@@ -513,7 +482,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void UpdateLeftoverSelection()
         {
-            var all = Leftovers ?? new List<LeftoverRow>();
+            var all = Leftovers;
             var selected = all.Where(a => a.IsSelected).ToList();
             HasLeftoverSelection = selected.Count > 0;
             var total = all.Where(a => a.Measured).Sum(a => a.Size);
