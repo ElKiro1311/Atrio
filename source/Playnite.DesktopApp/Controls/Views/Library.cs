@@ -1,4 +1,5 @@
-﻿using Playnite.Commands;
+﻿using Playnite.Atrio;
+using Playnite.Commands;
 using Playnite.Common;
 using Playnite.Controls;
 using Playnite.Converters;
@@ -57,6 +58,9 @@ namespace Playnite.DesktopApp.Controls.Views
 
             this.mainModel.AppSettings.PropertyChanged += AppSettings_PropertyChanged;
             this.mainModel.AppSettings.ViewSettings.PropertyChanged += ViewSettings_PropertyChanged;
+            // The library stays mounted between visits, so nothing in it is loaded again: what was read when it
+            // loaded is read again here. The counts of the stores also change with what no event of the library tells.
+            AddHandler(PageKeeper.ReturnedEvent, new RoutedEventHandler((_, __) => this.mainModel.StoreFilter?.Refresh()));
         }
 
         private void ViewSettings_PropertyChanged(object sender, PropertyChangedEventArgs e)

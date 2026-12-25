@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -143,6 +144,7 @@ namespace Playnite.DesktopApp.ViewModels
             this.AppView = appView;
             this.model = model;
             Type = SiderbarItemType.View;
+            PageKeeper.SetKeep(view, true);
             Opened = () =>
             {
                 if (AppView == ApplicationView.Statistics)
@@ -162,6 +164,8 @@ namespace Playnite.DesktopApp.ViewModels
         public AtrioSidebarItem(Control view, Action opened = null)
         {
             Type = SiderbarItemType.View;
+            // The browser is a window of its own inside the page: that one is taken off as before.
+            PageKeeper.SetKeep(view, !(view is Controls.Views.BrowserView));
             Opened = () =>
             {
                 opened?.Invoke();
@@ -208,6 +212,10 @@ namespace Playnite.DesktopApp.ViewModels
         // What a page without Opened puts on screen: nothing, which is not the same as an Opened that returns no page.
         private static readonly object noView = new object();
         private TabSwitchCoordinator tabs;
+
+        // For what no notice tells in the page of the achievements, like how long ago something was.
+        private static readonly TimeSpan achievementsPageLife = TimeSpan.FromMinutes(10);
+        private KeptPage achievementsPage;
 
         /// <summary>What is marked on the row of tabs, what opens and when.</summary>
         internal TabSwitchCoordinator Tabs => tabs ?? (tabs = CreateTabs());
@@ -315,34 +323,68 @@ namespace Playnite.DesktopApp.ViewModels
         private void AddAchievementsButtons(SidebarItem item)
         {
             var open = item.Opened;
+            // The add-on reads its data when its page is built: the page is kept while nothing it shows may have changed.
+            achievementsPage = new KeptPage(() => CreateAchievementsPage(open), achievementsPageLife);
+            // The look given to the page copies the accent color.
+            achievementsPage.BuiltWith = () => Application.Current?.TryFindResource("GlyphBrush");
+            achievementsPage.Watch(Path.Combine(PlaynitePaths.ExtensionsDataPath, Playnite.Atrio.AtrioInfo.AchievementsPluginId.ToString()));
             item.Opened = () =>
             {
                 Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
-                var page = new Grid();
-                page.Children.Add(open());
-
-                var refresh = CreateAchievementsButton("LOCAtrioAchievementsRefresh");
-                refresh.Command = new RelayCommand<object>(_ => ShowAchievementsRefreshMenu(refresh, page));
-                var settings = CreateAchievementsButton("LOCAtrioAchievementsSettings");
-                settings.Command = new RelayCommand<object>(_ => OpenPluginSettings(Playnite.Atrio.AtrioInfo.AchievementsPluginId));
-
-                var buttons = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 10, UsesLibraryPanes ? 16 : 140, 0)
-                };
-                buttons.Children.Add(refresh);
-                buttons.Children.Add(settings);
-
-                page.Children.Add(buttons);
-
-                // With the themes of Atrio the page of the add-on gets their look, and the buttons go into its header.
-                Atrio.AchievementsPageLook.HomeMargin = buttons.Margin;
-                Atrio.AchievementsPageLook.Register(page, buttons);
-                return new ContentControl { Content = page, Focusable = false };
+                return (Control)achievementsPage.Get();
             };
+        }
+
+        private Control CreateAchievementsPage(Func<Control> open)
+        {
+            var page = new Grid();
+            page.Children.Add(open());
+
+            var refresh = CreateAchievementsButton("LOCAtrioAchievementsRefresh");
+            refresh.Command = new RelayCommand<object>(_ => ShowAchievementsRefreshMenu(refresh, page));
+            var settings = CreateAchievementsButton("LOCAtrioAchievementsSettings");
+            settings.Command = new RelayCommand<object>(_ => OpenPluginSettings(Playnite.Atrio.AtrioInfo.AchievementsPluginId));
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 10, UsesLibraryPanes ? 16 : 140, 0)
+            };
+            buttons.Children.Add(refresh);
+            buttons.Children.Add(settings);
+
+            page.Children.Add(buttons);
+
+            // With the themes of Atrio the page of the add-on gets their look, and the buttons go into its header.
+            Atrio.AchievementsPageLook.HomeMargin = buttons.Margin;
+            Atrio.AchievementsPageLook.Register(page, buttons);
+            var host = new ContentControl { Content = page, Focusable = false };
+            Atrio.AchievementsPageLook.KeepColumns(host);
+            return host;
+        }
+
+        /// <summary>What the kept page of the achievements shows of the library changed: it's built again next time.</summary>
+        private void WatchAchievementsData()
+        {
+            if (achievementsPage == null)
+            {
+                return;
+            }
+
+            void Watch<T>(IItemCollection<T> items) where T : DatabaseObject
+            {
+                items.ItemCollectionChanged += (_, __) => achievementsPage.Invalidate();
+                items.ItemUpdated += (_, __) => achievementsPage.Invalidate();
+            }
+
+            Watch(Database.Games);
+            Watch(Database.Platforms);
+            Watch(Database.Sources);
+            Watch(Database.Categories);
+            Watch(Database.Tags);
+            Watch(Database.CompletionStatuses);
         }
 
         private Button CreateAchievementsButton(string textKey)

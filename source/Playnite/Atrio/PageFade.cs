@@ -17,7 +17,8 @@ namespace Playnite.Atrio
     public static class PageFade
     {
         private const double Offset = 12;
-        private static readonly TimeSpan duration = TimeSpan.FromMilliseconds(220);
+        // Short: a page that was kept is ready at once, and the fade is all there is left to wait for.
+        private static readonly TimeSpan duration = TimeSpan.FromMilliseconds(150);
 
         // A page nobody places (the window is not being laid out) is not left invisible for longer than this.
         private static readonly TimeSpan patience = TimeSpan.FromSeconds(1);

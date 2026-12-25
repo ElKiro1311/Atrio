@@ -1,4 +1,5 @@
-﻿using Playnite.Common;
+﻿using Playnite.Atrio;
+using Playnite.Common;
 using Playnite.DesktopApp.ViewModels;
 using Playnite.ViewModels;
 using System;
@@ -19,6 +20,8 @@ namespace Playnite.DesktopApp.Controls.Views
         private readonly DesktopAppViewModel mainModel;
         private Sidebar Sidebar;
         private ContentControl ContentView;
+        // Holds the pages of the row of tabs: it outlives the template, as a page can only be in one place.
+        private PageKeeper Pages;
 
         static MainWindow()
         {
@@ -57,13 +60,24 @@ namespace Playnite.DesktopApp.Controls.Views
                     converter: new BooleanToVisibilityConverter());
             }
 
+            var previousView = ContentView;
             ContentView = Template.FindName("PART_ContentView", this) as ContentControl;
             if (ContentView != null)
             {
-                BindingTools.SetBinding(ContentView,
-                    ContentControl.ContentProperty,
-                    mainModel,
-                    nameof(mainModel.ActiveView));
+                if (Pages == null)
+                {
+                    Pages = new PageKeeper();
+                    BindingTools.SetBinding(Pages,
+                        PageKeeper.PageProperty,
+                        mainModel,
+                        nameof(mainModel.ActiveView));
+                }
+                else if (previousView != null && previousView != ContentView)
+                {
+                    previousView.Content = null;
+                }
+
+                ContentView.Content = Pages;
             }
 
             ControlTemplateTools.InitializePluginControls(

@@ -678,6 +678,7 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 Database.Games.ItemCollectionChanged += Games_ItemCollectionChanged;
                 CollectionsModel.WatchDatabase();
+                WatchAchievementsData();
             }
         }
 

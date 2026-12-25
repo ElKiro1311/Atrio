@@ -1,3 +1,4 @@
+using Playnite.Atrio;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
@@ -274,6 +275,75 @@ namespace Playnite.DesktopApp.Atrio
             }), DispatcherPriority.Background);
         }
 
+        /// <summary>
+        /// Each time one of its tables is shown, the add-on lays the columns out again from the widths it saved. A
+        /// kept page would come back with other columns than it had when left, so its tables don't listen for that
+        /// while the page is away.
+        /// </summary>
+        public static void KeepColumns(FrameworkElement page)
+        {
+            var quiet = new List<KeyValuePair<DataGrid, DependencyPropertyChangedEventHandler>>();
+            page.AddHandler(PageKeeper.LeavingEvent, new RoutedEventHandler((_, __) =>
+            {
+                try
+                {
+                    foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(page))
+                    {
+                        var handler = GetShownHandler(grid);
+                        if (handler != null)
+                        {
+                            grid.IsVisibleChanged -= handler;
+                            quiet.Add(new KeyValuePair<DataGrid, DependencyPropertyChangedEventHandler>(grid, handler));
+                        }
+                    }
+                }
+                catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(exc, "Failed to keep the columns of the achievements page.");
+                }
+            }));
+
+            // Raised once the page is on screen again: everything in it has already been told it is visible.
+            page.AddHandler(PageKeeper.ReturnedEvent, new RoutedEventHandler((_, __) =>
+            {
+                quiet.ForEach(a => a.Key.IsVisibleChanged += a.Value);
+                quiet.Clear();
+            }));
+        }
+
+        // What the add-on runs when a table is shown, or null if the table has none attached.
+        private static DependencyPropertyChangedEventHandler GetShownHandler(DataGrid grid)
+        {
+            var service = GetColumnService(grid);
+            var type = service?.GetType();
+            if (type?.GetField("_isAttached", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(service) as bool? != true)
+            {
+                return null;
+            }
+
+            var method = type.GetMethod("Grid_IsVisibleChanged", BindingFlags.NonPublic | BindingFlags.Instance);
+            return method == null ? null :
+                Delegate.CreateDelegate(typeof(DependencyPropertyChangedEventHandler), service, method, false) as DependencyPropertyChangedEventHandler;
+        }
+
+        /// <summary>What lays out the columns of a table, held by the control of the add-on that owns it.</summary>
+        private static object GetColumnService(DataGrid grid)
+        {
+            for (DependencyObject up = grid; up != null; up = VisualTreeHelper.GetParent(up))
+            {
+                if (up is UserControl control)
+                {
+                    var service = control.GetType().GetField("_columnPersistence", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(control);
+                    if (service != null)
+                    {
+                        return service;
+                    }
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>Where the buttons go while the add-on shows its first steps.</summary>
         public static Thickness HomeMargin { get; set; }
 
@@ -480,21 +550,8 @@ namespace Playnite.DesktopApp.Atrio
         /// <summary>Asks the control that owns the table to lay its columns out again, to the width of its card.</summary>
         private static void LayOutAgain(DataGrid grid)
         {
-            for (DependencyObject up = grid; up != null; up = VisualTreeHelper.GetParent(up))
-            {
-                if (!(up is UserControl control))
-                {
-                    continue;
-                }
-
-                var field = control.GetType().GetField("_columnPersistence", BindingFlags.NonPublic | BindingFlags.Instance);
-                var service = field?.GetValue(control);
-                if (service != null)
-                {
-                    service.GetType().GetMethod("NormalizeToContainer")?.Invoke(service, new object[] { false });
-                    return;
-                }
-            }
+            var service = GetColumnService(grid);
+            service?.GetType().GetMethod("NormalizeToContainer")?.Invoke(service, new object[] { false });
         }
 
         private static void TidyColumns(DataGrid grid, DependencyProperty keyProperty, string name, bool games)
