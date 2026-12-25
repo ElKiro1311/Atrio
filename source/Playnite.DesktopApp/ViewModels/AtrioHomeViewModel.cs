@@ -6,8 +6,10 @@ using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -92,15 +94,45 @@ namespace Playnite.DesktopApp.ViewModels
         }
     }
 
-    public class HomeShelf
+    public class HomeShelf : ObservableObject
     {
-        public string Title { get; set; }
-        public string Subtitle { get; set; }
-        public List<HomeCard> Cards { get; set; }
+        // The setters only notify what differs: a shelf that stays is brought up to date without being remade.
+        private string title;
+        public string Title
+        {
+            get => title;
+            set
+            {
+                if (title != value)
+                {
+                    title = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private string subtitle;
+        public string Subtitle
+        {
+            get => subtitle;
+            set
+            {
+                if (subtitle != value)
+                {
+                    subtitle = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public ObservableCollection<HomeCard> Cards { get; set; }
 
         /// <summary>Null for the shelves that aren't a collection.</summary>
         public GameCollection Collection { get; set; }
         public bool HasCollection => Collection != null;
+
+        /// <summary>The shelf of the almost finished games, which comes and changes apart from the others.</summary>
+        public bool IsAlmostDone { get; set; }
     }
 
     public partial class HomeViewModel : ObservableObject
@@ -114,8 +146,15 @@ namespace Playnite.DesktopApp.ViewModels
 
         private readonly DesktopAppViewModel main;
         private readonly DispatcherTimer refreshTimer;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
         private CancellationTokenSource newsToken;
+        private bool librarySubscribed;
+
+        // What the page was last built from; the other two come from it and are made again only when it changes.
         private List<GamesCollectionViewEntry> entries = new List<GamesCollectionViewEntry>();
+        private List<GamesCollectionViewEntry> played = new List<GamesCollectionViewEntry>();
+        private bool loaded;
+        private string ambientSource;
 
         private bool isEmpty;
         public bool IsEmpty
@@ -127,19 +166,11 @@ namespace Playnite.DesktopApp.ViewModels
         /// <summary>The game that gives its colors to the window while this page is showing.</summary>
         public GamesCollectionViewEntry AmbientGame { get; private set; }
 
-        private List<HomeNewsCard> news;
-        public List<HomeNewsCard> News
-        {
-            get => news;
-            set => SetValue(ref news, value);
-        }
+        private readonly ObservableCollection<HomeNewsCard> news = new ObservableCollection<HomeNewsCard>();
+        public IList<HomeNewsCard> News => news;
 
-        private List<HomeShelf> shelves;
-        public List<HomeShelf> Shelves
-        {
-            get => shelves;
-            set => SetValue(ref shelves, value);
-        }
+        private readonly ObservableCollection<HomeShelf> shelves = new ObservableCollection<HomeShelf>();
+        public IList<HomeShelf> Shelves => shelves;
 
         /// <summary>Null while nothing was played this week.</summary>
         private WeekCard week;
@@ -149,12 +180,8 @@ namespace Playnite.DesktopApp.ViewModels
             set => SetValue(ref week, value);
         }
 
-        private List<GamesCollectionViewEntry> allGames;
-        public List<GamesCollectionViewEntry> AllGames
-        {
-            get => allGames;
-            set => SetValue(ref allGames, value);
-        }
+        private readonly ObservableCollection<GamesCollectionViewEntry> allGames = new ObservableCollection<GamesCollectionViewEntry>();
+        public IList<GamesCollectionViewEntry> AllGames => allGames;
 
         private string allGamesTitle;
         public string AllGamesTitle
@@ -211,6 +238,9 @@ namespace Playnite.DesktopApp.ViewModels
                     Refresh();
                 }
             };
+            gate.Outdated += (_, __) => RefreshSoon();
+
+            SubscribeLibrary();
         }
 
         private void RefreshSoon()
@@ -222,23 +252,43 @@ namespace Playnite.DesktopApp.ViewModels
             }));
         }
 
+        // Always noted, only worked on while on screen: a sync that touches a thousand games is one rebuild,
+        // and what comes out equal replaces nothing, so nothing blinks.
+        private void OnLibraryChanged()
+        {
+            gate.Invalidate();
+        }
+
         private void Games_ItemCollectionChanged(object sender, ItemCollectionChangedEventArgs<Game> e)
         {
-            RefreshSoon();
+            OnLibraryChanged();
         }
 
         private void Games_ItemUpdated(object sender, ItemUpdatedEventArgs<Game> e)
         {
-            // Playing is what moves the shelves: anything else that changes in a game would only make them blink.
-            if (e.UpdatedItems.Any(a => a.OldData.LastActivity != a.NewData.LastActivity || a.OldData.Playtime != a.NewData.Playtime))
-            {
-                RefreshSoon();
-            }
+            OnLibraryChanged();
         }
 
         private void PlayHistory_Changed(object sender, EventArgs e)
         {
-            RefreshSoon();
+            OnLibraryChanged();
+        }
+
+        private void SubscribeLibrary()
+        {
+            if (librarySubscribed || main.Database?.Games == null)
+            {
+                return;
+            }
+
+            librarySubscribed = true;
+            main.Database.Games.ItemCollectionChanged += Games_ItemCollectionChanged;
+            main.Database.Games.ItemUpdated += Games_ItemUpdated;
+            main.Database.Categories.ItemCollectionChanged += (_, __) => OnLibraryChanged();
+            main.Database.Categories.ItemUpdated += (_, __) => OnLibraryChanged();
+            main.Database.FilterPresets.ItemCollectionChanged += (_, __) => OnLibraryChanged();
+            main.Database.FilterPresets.ItemUpdated += (_, __) => OnLibraryChanged();
+            PlayHistory.Changed += PlayHistory_Changed;
         }
 
         /// <summary>The day the page was made: past midnight "today" and the week move on, even with nothing played.</summary>
@@ -254,7 +304,7 @@ namespace Playnite.DesktopApp.ViewModels
                 {
                     if (DateTime.Today != refreshedDay && !main.IsDisposing)
                     {
-                        RefreshSoon();
+                        gate.Invalidate();
                     }
                 };
             }
@@ -264,31 +314,17 @@ namespace Playnite.DesktopApp.ViewModels
 
         public void StartWatching()
         {
+            SubscribeLibrary();
+            gate.Show();
             WatchTheDay();
-            if (main.Database?.Games != null)
-            {
-                main.Database.Games.ItemCollectionChanged -= Games_ItemCollectionChanged;
-                main.Database.Games.ItemCollectionChanged += Games_ItemCollectionChanged;
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-                main.Database.Games.ItemUpdated += Games_ItemUpdated;
-            }
-
-            PlayHistory.Changed -= PlayHistory_Changed;
-            PlayHistory.Changed += PlayHistory_Changed;
         }
 
         public void StopWatching()
         {
+            gate.Hide();
             refreshTimer.Stop();
             dayTimer?.Stop();
             newsToken?.Cancel();
-            if (main.Database?.Games != null)
-            {
-                main.Database.Games.ItemCollectionChanged -= Games_ItemCollectionChanged;
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-            }
-
-            PlayHistory.Changed -= PlayHistory_Changed;
         }
 
         public void OpenGame(GamesCollectionViewEntry entry)
@@ -370,12 +406,16 @@ namespace Playnite.DesktopApp.ViewModels
                 lastLabel = label;
             }
 
-            return cards.Count == 0 ? null : new HomeShelf { Title = ResourceProvider.GetString("LOCAtrioHomeRecent"), Cards = cards };
+            return cards.Count == 0 ? null : new HomeShelf
+            {
+                Title = ResourceProvider.GetString("LOCAtrioHomeRecent"),
+                Cards = new ObservableCollection<HomeCard>(cards)
+            };
         }
 
-        private HomeShelf CreatePlayNextShelf()
+        private HomeShelf CreatePlayNextShelf(List<GamesCollectionViewEntry> source)
         {
-            var unplayed = entries.Where(a => a.Playtime == 0 && a.LastActivity == null).
+            var unplayed = source.Where(a => a.Playtime == 0 && a.LastActivity == null).
                 OrderByDescending(a => a.IsInstalled).
                 ThenByDescending(a => a.CommunityScore ?? 0).
                 ThenByDescending(a => a.Added ?? DateTime.MinValue).
@@ -390,20 +430,20 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 Title = ResourceProvider.GetString("LOCAtrioHomePlayNext"),
                 Subtitle = ResourceProvider.GetString("LOCAtrioHomePlayNextHint"),
-                Cards = unplayed.Select((a, index) => new HomeCard
+                Cards = new ObservableCollection<HomeCard>(unplayed.Select((a, index) => new HomeCard
                 {
                     Game = a,
                     GroupLabel = " ",
                     IsWide = index == 0,
                     Caption = index == 0 ? ResourceProvider.GetString(a.IsInstalled ? "LOCAtrioHomeReadyToPlay" : "LOCAtrioHomeInYourLibrary") : null
-                }).ToList()
+                }))
             };
         }
 
-        private HomeShelf CreateAddedShelf()
+        private HomeShelf CreateAddedShelf(List<GamesCollectionViewEntry> source)
         {
             var limit = DateTime.Now - newGameAge;
-            var added = entries.Where(a => a.Added != null).OrderByDescending(a => a.Added).Take(ShelfSize).ToList();
+            var added = source.Where(a => a.Added != null).OrderByDescending(a => a.Added).Take(ShelfSize).ToList();
             if (added.Count == 0)
             {
                 return null;
@@ -412,7 +452,7 @@ namespace Playnite.DesktopApp.ViewModels
             return new HomeShelf
             {
                 Title = ResourceProvider.GetString("LOCAtrioHomeAdded"),
-                Cards = added.Select(a => new HomeCard { Game = a, GroupLabel = " ", IsNew = a.Added > limit }).ToList()
+                Cards = new ObservableCollection<HomeCard>(added.Select(a => new HomeCard { Game = a, GroupLabel = " ", IsNew = a.Added > limit }))
             };
         }
 
@@ -430,35 +470,97 @@ namespace Playnite.DesktopApp.ViewModels
 
             return new HomeShelf
             {
+                IsAlmostDone = true,
                 Title = ResourceProvider.GetString("LOCAtrioHomeAlmostDone"),
                 Subtitle = ResourceProvider.GetString("LOCAtrioHomeAlmostDoneHint"),
-                Cards = games.Select((a, index) => new HomeCard
+                Cards = new ObservableCollection<HomeCard>(games.Select((a, index) => new HomeCard
                 {
                     Game = a.Entry,
                     GroupLabel = " ",
                     IsWide = index == 0,
                     Caption = index == 0 ? a.Text : null,
                     BadgeText = index == 0 ? null : a.Text
-                }).ToList()
+                }))
             };
         }
 
-        /// <summary>The almost finished games come once the add-on of the achievements has its numbers ready.</summary>
-        private async void AddAlmostDoneShelf(List<HomeShelf> list)
+        /// <summary>After the recent games and the shelves the player pinned, before the suggestions.</summary>
+        private static int GetAlmostDonePlace(IList<HomeShelf> list)
         {
-            var progress = await AchievementProgress.GetAsync(main.Extensions);
-            var shelf = CreateAlmostDoneShelf(entries, progress);
-            if (shelf == null || main.IsDisposing || Shelves != list)
+            var recent = ResourceProvider.GetString("LOCAtrioHomeRecent");
+            var place = 0;
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (list[i].HasCollection || list[i].Title == recent)
+                {
+                    place = i + 1;
+                }
+            }
+
+            return place;
+        }
+
+        /// <summary>
+        /// The almost finished games come once the add-on of the achievements has its numbers ready; until it
+        /// answers again, a rebuilt page keeps the ones it was showing, so the shelf doesn't come and go.
+        /// </summary>
+        private void KeepAlmostDoneShelf(List<HomeShelf> built, List<GamesCollectionViewEntry> source)
+        {
+            var current = shelves.FirstOrDefault(a => a.IsAlmostDone);
+            if (current == null)
             {
                 return;
             }
 
-            // After the recent games and the shelves the player pinned, before the suggestions.
-            var recent = ResourceProvider.GetString("LOCAtrioHomeRecent");
-            var index = Math.Max(list.FindLastIndex(a => a.HasCollection), list.FindIndex(a => a.Title == recent)) + 1;
-            var updated = new List<HomeShelf>(list);
-            updated.Insert(index, shelf);
-            Shelves = updated;
+            var byId = source.ToDictionary(a => a.Id);
+            var cards = current.Cards.
+                Where(a => byId.ContainsKey(a.Game.Id)).
+                Select(a => ReferenceEquals(byId[a.Game.Id], a.Game) ? a : new HomeCard
+                {
+                    Game = byId[a.Game.Id],
+                    GroupLabel = a.GroupLabel,
+                    IsWide = a.IsWide,
+                    Caption = a.Caption,
+                    BadgeText = a.BadgeText
+                }).
+                ToList();
+            if (cards.Count > 0)
+            {
+                built.Insert(GetAlmostDonePlace(built), new HomeShelf
+                {
+                    IsAlmostDone = true,
+                    Title = current.Title,
+                    Subtitle = current.Subtitle,
+                    Cards = new ObservableCollection<HomeCard>(cards)
+                });
+            }
+        }
+
+        private async void RefreshAlmostDoneShelf()
+        {
+            var progress = await AchievementProgress.GetAsync(main.Extensions);
+            if (main.IsDisposing || !gate.IsShown)
+            {
+                return;
+            }
+
+            var built = CreateAlmostDoneShelf(entries, progress);
+            var current = shelves.FirstOrDefault(a => a.IsAlmostDone);
+            if (built == null)
+            {
+                if (current != null)
+                {
+                    shelves.Remove(current);
+                }
+            }
+            else if (current == null)
+            {
+                shelves.Insert(GetAlmostDonePlace(shelves), built);
+            }
+            else
+            {
+                UpdateShelf(current, built);
+            }
         }
 
         /// <summary>"2–8 de noviembre": the days of the week, in the words of the language.</summary>
@@ -557,7 +659,7 @@ namespace Playnite.DesktopApp.ViewModels
             };
         }
 
-        private WeekCard CreateWeek()
+        private WeekCard CreateWeek(List<GamesCollectionViewEntry> source)
         {
             try
             {
@@ -566,7 +668,7 @@ namespace Playnite.DesktopApp.ViewModels
                 var start = WeekSummary.GetWeekStart(now, culture.DateTimeFormat.FirstDayOfWeek);
                 var unifier = GameUnifier.Current;
                 Guid groupOf(Guid id) => unifier?.GetGroup(id)?.Primary?.Id ?? id;
-                var byId = entries.ToDictionary(a => a.Id);
+                var byId = source.ToDictionary(a => a.Id);
 
                 // Only the games the page shows: a hidden one doesn't add hours that the list doesn't explain.
                 var sessions = PlayHistory.GetSessions(start.AddDays(-7).ToUniversalTime(), DateTime.UtcNow).
@@ -592,26 +694,26 @@ namespace Playnite.DesktopApp.ViewModels
         }
 
         /// <summary>The achievements of the week come once the add-on of the achievements has its numbers ready.</summary>
-        private async void AddWeekAchievements(WeekCard card)
+        private async void RefreshWeekAchievements()
         {
+            var card = Week;
             if (card == null)
             {
                 return;
             }
 
             var count = await AchievementProgress.CountUnlockedSinceAsync(main.Extensions, card.WeekStart.ToUniversalTime());
-            if (count == null || count == 0 || main.IsDisposing || Week != card)
+            if (count == null || main.IsDisposing || !gate.IsShown || Week != card)
             {
                 return;
             }
 
-            card.AchievementsValue = count.Value.ToString(Localization.ApplicationLanguageCultureInfo);
-            card.AchievementsLabel = ResourceProvider.GetString(count == 1 ? "LOCAtrioWeekAchievement" : "LOCAtrioWeekAchievements");
+            card.AchievementsValue = count == 0 ? null : count.Value.ToString(Localization.ApplicationLanguageCultureInfo);
+            card.AchievementsLabel = count == 0 ? null : ResourceProvider.GetString(count == 1 ? "LOCAtrioWeekAchievement" : "LOCAtrioWeekAchievements");
         }
 
-        private HomeShelf CreateCollectionShelf(GameCollection collection)
+        private HomeShelf CreateCollectionShelf(GameCollection collection, List<GamesCollectionViewEntry> games)
         {
-            var games = main.CollectionsModel.GetMembers(collection);
             if (games.Count == 0)
             {
                 return null;
@@ -622,36 +724,53 @@ namespace Playnite.DesktopApp.ViewModels
                 Title = collection.Name,
                 Subtitle = CollectionsViewModel.GetCountText(games.Count),
                 Collection = collection,
-                Cards = games.Take(ShelfSize).Select(a => new HomeCard { Game = a, GroupLabel = " " }).ToList()
+                Cards = new ObservableCollection<HomeCard>(games.Take(ShelfSize).Select(a => new HomeCard { Game = a, GroupLabel = " " }))
             };
         }
 
         private void UpdateAllGames()
         {
+            PageRefreshGate.Merge(allGames, BuildAllGames(entries, allGamesSort, out var title), ReferenceEquals);
+            AllGamesTitle = title;
+        }
+
+        private static List<GamesCollectionViewEntry> BuildAllGames(List<GamesCollectionViewEntry> source, int sort, out string title)
+        {
             IEnumerable<GamesCollectionViewEntry> sorted;
-            switch (allGamesSort)
+            switch (sort)
             {
                 case 1:
-                    sorted = entries.OrderByDescending(a => a.Playtime).ThenBy(a => a.Name);
+                    sorted = source.OrderByDescending(a => a.Playtime).ThenBy(a => a.Name);
                     break;
                 case 2:
-                    sorted = entries.OrderByDescending(a => a.LastActivity ?? DateTime.MinValue).ThenBy(a => a.Name);
+                    sorted = source.OrderByDescending(a => a.LastActivity ?? DateTime.MinValue).ThenBy(a => a.Name);
                     break;
                 case 3:
-                    sorted = entries.OrderByDescending(a => a.Added ?? DateTime.MinValue).ThenBy(a => a.Name);
+                    sorted = source.OrderByDescending(a => a.Added ?? DateTime.MinValue).ThenBy(a => a.Name);
                     break;
                 default:
-                    sorted = entries.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase);
+                    sorted = source.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase);
                     break;
             }
 
-            AllGames = sorted.Take(AllGamesPreview).ToList();
-            AllGamesTitle = string.Format(
+            title = string.Format(
                 ResourceProvider.GetString("LOCAtrioHomeAllGames"),
-                entries.Count.ToString("N0", Localization.ApplicationLanguageCultureInfo));
+                source.Count.ToString("N0", Localization.ApplicationLanguageCultureInfo));
+            return sorted.Take(AllGamesPreview).ToList();
         }
 
-        private async void LoadNews(List<GamesCollectionViewEntry> played)
+        /// <summary>A list that empties or fills shows or hides its section.</summary>
+        private void Show<T>(ObservableCollection<T> list, List<T> built, Func<T, T, bool> same, string name) where T : class
+        {
+            var empty = list.Count == 0;
+            PageRefreshGate.Merge(list, built, same);
+            if (empty != (list.Count == 0))
+            {
+                OnPropertyChanged(name);
+            }
+        }
+
+        private async void LoadNews()
         {
             newsToken?.Cancel();
             var source = new CancellationTokenSource();
@@ -702,26 +821,133 @@ namespace Playnite.DesktopApp.ViewModels
                 lastLabel = label;
             }
 
-            News = cards;
+            Show(news, cards, (a, b) => a.Title == b.Title && a.Url == b.Url && a.GroupLabel == b.GroupLabel &&
+                a.GameName == b.GameName && a.ImageUrl == b.ImageUrl, nameof(News));
         }
 
-        public void Refresh()
+        /// <summary>What a build produces off the interface thread.</summary>
+        private class HomeData
         {
-            if (main.GamesView?.Items == null)
+            public List<GamesCollectionViewEntry> Entries { get; set; }
+            public List<GamesCollectionViewEntry> Played { get; set; }
+            public List<HomeShelf> Shelves { get; set; }
+            public WeekCard Week { get; set; }
+            public int AllGamesSort { get; set; }
+            public List<GamesCollectionViewEntry> AllGames { get; set; }
+            public string AllGamesTitle { get; set; }
+            public GamesCollectionViewEntry AmbientGame { get; set; }
+        }
+
+        /// <summary>
+        /// What the page depends on that no event reports: the day, the language, the theme, the settings of the union
+        /// and of the pinned collections, the entries of the list and the recent playtime the Steam client writes.
+        /// </summary>
+        private string GetState()
+        {
+            var settings = GameUnifier.Current?.Settings;
+            var items = main.GamesView.Items;
+            return string.Join("|",
+                DateTime.Today.ToString("yyyy-MM-dd"),
+                Localization.ApplicationLanguageCultureInfo?.Name,
+                main.AppSettings?.Theme,
+                settings == null ? "" : string.Join(",", settings.HomeCollections ?? new List<Guid>()),
+                settings?.UnifyDuplicates,
+                settings == null ? "" : string.Join(",", settings.StorePriority ?? new List<Guid>()),
+                // The list makes new entries when it is grouped another way.
+                RuntimeHelpers.GetHashCode(items.FirstOrDefault()),
+                items.Count,
+                SteamContent.GetRecentStamp());
+        }
+
+        private static bool SameCard(HomeCard a, HomeCard b)
+        {
+            return ReferenceEquals(a.Game, b.Game) &&
+                a.GroupLabel == b.GroupLabel &&
+                a.IsWide == b.IsWide &&
+                a.IsNew == b.IsNew &&
+                a.Caption == b.Caption &&
+                a.RecentText == b.RecentText &&
+                a.TotalText == b.TotalText &&
+                a.BadgeText == b.BadgeText;
+        }
+
+        private static bool SameShelf(HomeShelf a, HomeShelf b)
+        {
+            if (a.IsAlmostDone || b.IsAlmostDone)
             {
+                return a.IsAlmostDone == b.IsAlmostDone;
+            }
+
+            return a.HasCollection || b.HasCollection ? a.Collection?.Id == b.Collection?.Id : a.Title == b.Title;
+        }
+
+        private static void UpdateShelf(HomeShelf current, HomeShelf built)
+        {
+            current.Title = built.Title;
+            current.Subtitle = built.Subtitle;
+            current.Collection = built.Collection;
+            PageRefreshGate.Merge(current.Cards, built.Cards, SameCard);
+        }
+
+        private static bool SameWeek(WeekCard current, WeekCard built)
+        {
+            if (current == null || built == null)
+            {
+                return current == built;
+            }
+
+            return current.RangeText == built.RangeText &&
+                current.TotalText == built.TotalText &&
+                current.CompareText == built.CompareText &&
+                current.GamesValue == built.GamesValue &&
+                current.GamesLabel == built.GamesLabel &&
+                current.Days.Count == built.Days.Count &&
+                current.Games.Count == built.Games.Count &&
+                current.Days.Zip(built.Days, (a, b) =>
+                    a.Label == b.Label && a.BarHeight == b.BarHeight && a.IsToday == b.IsToday && a.IsFuture == b.IsFuture && a.ToolTip == b.ToolTip).All(a => a) &&
+                current.Games.Zip(built.Games, (a, b) =>
+                    ReferenceEquals(a.Game, b.Game) && a.TimeText == b.TimeText && a.BarLength == b.BarLength).All(a => a);
+        }
+
+        private void ShowWeek(WeekCard built)
+        {
+            if (SameWeek(Week, built))
+            {
+                if (built != null)
+                {
+                    Week.GameIds = built.GameIds;
+                }
+
                 return;
             }
 
+            // The achievements of the same week stay while they are counted again.
+            if (built != null && Week?.WeekStart == built.WeekStart)
+            {
+                built.AchievementsValue = Week.AchievementsValue;
+                built.AchievementsLabel = Week.AchievementsLabel;
+            }
+
+            Week = built;
+        }
+
+        private Task<HomeData> Build()
+        {
+            // The snapshot is taken here, where the library view lives; everything else runs on another
+            // thread, with what was on screen still showing.
             var unifier = GameUnifier.Current;
             var seen = new HashSet<Guid>();
-            entries = main.GamesView.Items.
+            var snapshot = main.GamesView.Items.
                 Where(a => !a.Hidden && unifier?.IsSecondaryCopy(a.Id) != true && seen.Add(a.Id)).
                 ToList();
+            var homeCollections = main.CollectionsModel.GetHomeCollections();
+            var sort = allGamesSort;
+            return Task.Run(() => CreateData(snapshot, homeCollections, unifier, sort));
+        }
 
-            var played = entries.Where(a => a.LastActivity != null).OrderByDescending(a => a.LastActivity).ToList();
-            IsEmpty = entries.Count == 0;
-            AmbientGame = played.FirstOrDefault(a => !a.BackgroundImage.IsNullOrEmpty()) ?? played.FirstOrDefault();
-
+        private HomeData CreateData(List<GamesCollectionViewEntry> snapshot, List<GameCollection> homeCollections, GameUnifier unifier, int sort)
+        {
+            var recent = snapshot.Where(a => a.LastActivity != null).OrderByDescending(a => a.LastActivity).ToList();
             var list = new List<HomeShelf>();
             void add(HomeShelf shelf)
             {
@@ -731,20 +957,98 @@ namespace Playnite.DesktopApp.ViewModels
                 }
             }
 
-            add(CreateRecentShelf(played));
-            main.CollectionsModel.GetHomeCollections().ForEach(a => add(CreateCollectionShelf(a)));
-            add(CreatePlayNextShelf());
-            add(CreateAddedShelf());
-            Shelves = list;
+            add(CreateRecentShelf(recent));
+            foreach (var collection in homeCollections)
+            {
+                add(CreateCollectionShelf(collection, CollectionsViewModel.GetMembers(collection, snapshot, unifier)));
+            }
+
+            add(CreatePlayNextShelf(snapshot));
+            add(CreateAddedShelf(snapshot));
+            return new HomeData
+            {
+                Entries = snapshot,
+                Played = recent,
+                Shelves = list,
+                Week = CreateWeek(snapshot),
+                AllGamesSort = sort,
+                AllGames = BuildAllGames(snapshot, sort, out var title),
+                AllGamesTitle = title,
+                AmbientGame = recent.FirstOrDefault(a => !a.BackgroundImage.IsNullOrEmpty()) ?? recent.FirstOrDefault()
+            };
+        }
+
+        private void Apply(HomeData data)
+        {
             refreshedDay = DateTime.Today;
-            Week = CreateWeek();
-            AddWeekAchievements(Week);
-            AddAlmostDoneShelf(list);
-            UpdateAllGames();
-            LoadNews(played);
-            LoadFreeGames();
-            LoadRareAchievements();
-            main.UpdateAmbient();
+            entries = data.Entries;
+            played = data.Played;
+            loaded = true;
+            ForgetOwned();
+
+            KeepAlmostDoneShelf(data.Shelves, data.Entries);
+            PageRefreshGate.Merge(shelves, data.Shelves, SameShelf, UpdateShelf);
+            ShowWeek(data.Week);
+            if (data.AllGamesSort == allGamesSort)
+            {
+                PageRefreshGate.Merge(allGames, data.AllGames, ReferenceEquals);
+                if (AllGamesTitle != data.AllGamesTitle)
+                {
+                    AllGamesTitle = data.AllGamesTitle;
+                }
+            }
+            else
+            {
+                // Another order was chosen while building.
+                UpdateAllGames();
+            }
+
+            if (IsEmpty != (data.Entries.Count == 0))
+            {
+                IsEmpty = data.Entries.Count == 0;
+            }
+
+            // A new image object for the window each time: asked for only when the image is another one.
+            var source = data.AmbientGame?.BackgroundImage ?? data.AmbientGame?.CoverImage;
+            if (!ReferenceEquals(AmbientGame, data.AmbientGame) || ambientSource != source)
+            {
+                AmbientGame = data.AmbientGame;
+                ambientSource = source;
+                main.UpdateAmbient();
+            }
+        }
+
+        public void Refresh()
+        {
+            _ = RefreshAsync();
+        }
+
+        private async Task RefreshAsync()
+        {
+            if (main.GamesView?.Items == null || !gate.IsShown)
+            {
+                return;
+            }
+
+            try
+            {
+                await gate.RefreshAsync(GetState, Build, Apply);
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                LogManager.GetLogger().Error(e, "Failed to refresh the start page.");
+            }
+
+            // What comes from outside the library looks again on each visit, on its own cadence. With a build
+            // still under way, the call that started it does this when it ends.
+            if (loaded && gate.IsShown && !gate.IsBusy && !main.IsDisposing)
+            {
+                LoadNews();
+                LoadFreeGames();
+                LoadRareAchievements();
+                RefreshAlmostDoneShelf();
+                RefreshWeekAchievements();
+            }
         }
     }
 }

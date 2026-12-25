@@ -4,6 +4,7 @@ using Playnite.Common;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -69,26 +70,14 @@ namespace Playnite.DesktopApp.ViewModels
     {
         public const int RareCount = 8;
 
-        private List<FreeGameCard> freeGames = new List<FreeGameCard>();
-        public List<FreeGameCard> FreeGames
-        {
-            get => freeGames;
-            set => SetValue(ref freeGames, value);
-        }
+        private readonly ObservableCollection<FreeGameCard> freeGames = new ObservableCollection<FreeGameCard>();
+        public IList<FreeGameCard> FreeGames => freeGames;
 
-        private List<FreeNewsCard> freeNews = new List<FreeNewsCard>();
-        public List<FreeNewsCard> FreeNews
-        {
-            get => freeNews;
-            set => SetValue(ref freeNews, value);
-        }
+        private readonly ObservableCollection<FreeNewsCard> freeNews = new ObservableCollection<FreeNewsCard>();
+        public IList<FreeNewsCard> FreeNews => freeNews;
 
-        private List<RareCard> rare = new List<RareCard>();
-        public List<RareCard> Rare
-        {
-            get => rare;
-            set => SetValue(ref rare, value);
-        }
+        private readonly ObservableCollection<RareCard> rare = new ObservableCollection<RareCard>();
+        public IList<RareCard> Rare => rare;
 
         public RelayCommand<FreeGameCard> OpenFreeGameCommand => new RelayCommand<FreeGameCard>(a =>
         {
@@ -153,12 +142,28 @@ namespace Playnite.DesktopApp.ViewModels
 
         private static string PlainName(string name) => GameCaptures.Normalize((name ?? string.Empty).Replace("&", " and ")).Replace(" ", string.Empty);
 
+        // What is in the library, by name and by store: worked out once per build of the page.
+        private HashSet<string> ownedNames;
+        private HashSet<string> ownedIds;
+        private Dictionary<Guid, GamesCollectionViewEntry> copyEntries;
+
+        private void ForgetOwned()
+        {
+            ownedNames = null;
+            ownedIds = null;
+            copyEntries = null;
+        }
+
         private List<FreeGameCard> ToCards(List<FreeGame> games)
         {
             var culture = Localization.ApplicationLanguageCultureInfo;
-            var copies = entries.SelectMany(a => a.Copies.Select(b => b.Game)).ToList();
-            var owned = new HashSet<string>(copies.Select(a => PlainName(a.Name)).Where(a => !a.IsNullOrEmpty()));
-            var ownedIds = new HashSet<string>(copies.Where(a => a.PluginId != Guid.Empty && !a.GameId.IsNullOrEmpty()).Select(a => a.PluginId + ":" + a.GameId));
+            if (ownedNames == null)
+            {
+                var copies = entries.SelectMany(a => a.Copies.Select(b => b.Game)).ToList();
+                ownedNames = new HashSet<string>(copies.Select(a => PlainName(a.Name)).Where(a => !a.IsNullOrEmpty()));
+                ownedIds = new HashSet<string>(copies.Where(a => a.PluginId != Guid.Empty && !a.GameId.IsNullOrEmpty()).Select(a => a.PluginId + ":" + a.GameId));
+            }
+
             var noBrands = AtrioInfo.GetTestSetting("ATRIO_SIN_MARCAS") != null;
             var cards = new List<FreeGameCard>();
             foreach (var game in games)
@@ -181,7 +186,7 @@ namespace Playnite.DesktopApp.ViewModels
                     StoreName = store.Item2,
                     StoreIcon = noBrands ? EmulatorStores.GetIcon(store.Item2) :
                         plugin?.LibraryIcon == null ? null : ImageSourceManager.GetImage(plugin.LibraryIcon, true),
-                    InLibrary = (!game.StoreId.IsNullOrEmpty() && ownedIds.Contains(store.Item1 + ":" + game.StoreId)) || owned.Contains(PlainName(game.Title))
+                    InLibrary = (!game.StoreId.IsNullOrEmpty() && ownedIds.Contains(store.Item1 + ":" + game.StoreId)) || ownedNames.Contains(PlainName(game.Title))
                 };
 
                 // To try a game that's already in the library is of no use.
@@ -243,8 +248,35 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void ShowFree(FreeGamesList list)
         {
-            FreeGames = ToCards(list.Games);
-            FreeNews = ToNewsCards(list.News);
+            // The cards that say the same stay as they are.
+            Show(freeGames, ToCards(list.Games), FreeGameComparer.Instance.Equals, nameof(FreeGames));
+            Show(freeNews, ToNewsCards(list.News), FreeNewsComparer.Instance.Equals, nameof(FreeNews));
+        }
+
+        private class FreeGameComparer : IEqualityComparer<FreeGameCard>
+        {
+            public static readonly FreeGameComparer Instance = new FreeGameComparer();
+
+            public bool Equals(FreeGameCard a, FreeGameCard b)
+            {
+                return a.Title == b.Title && a.Url == b.Url && a.ImageUrl == b.ImageUrl &&
+                    a.WhenText == b.WhenText && a.IsNow == b.IsNow && a.IsTrial == b.IsTrial &&
+                    a.KindText == b.KindText && a.PriceText == b.PriceText && a.InLibrary == b.InLibrary;
+            }
+
+            public int GetHashCode(FreeGameCard a) => a?.Title?.GetHashCode() ?? 0;
+        }
+
+        private class FreeNewsComparer : IEqualityComparer<FreeNewsCard>
+        {
+            public static readonly FreeNewsComparer Instance = new FreeNewsComparer();
+
+            public bool Equals(FreeNewsCard a, FreeNewsCard b)
+            {
+                return a.Title == b.Title && a.Url == b.Url && a.ImageUrl == b.ImageUrl && a.WhenText == b.WhenText;
+            }
+
+            public int GetHashCode(FreeNewsCard a) => a?.Title?.GetHashCode() ?? 0;
         }
 
         /// <summary>Each load counts: an older one that ends later doesn't put back what the settings took off since.</summary>
@@ -256,8 +288,8 @@ namespace Playnite.DesktopApp.ViewModels
             var load = ++freeLoad;
             if (GameUnifier.Current?.Settings.ShowFreeGames == false || AtrioInfo.GetTestSetting("ATRIO_SIN_RED") != null)
             {
-                FreeGames = new List<FreeGameCard>();
-                FreeNews = new List<FreeNewsCard>();
+                Show(freeGames, new List<FreeGameCard>(), FreeGameComparer.Instance.Equals, nameof(FreeGames));
+                Show(freeNews, new List<FreeNewsCard>(), FreeNewsComparer.Instance.Equals, nameof(FreeNews));
                 return;
             }
 
@@ -266,7 +298,7 @@ namespace Playnite.DesktopApp.ViewModels
             try
             {
                 var list = await Playnite.Atrio.FreeGames.GetAsync(options, CancellationToken.None);
-                if (load == freeLoad && GameUnifier.Current?.Settings.ShowFreeGames != false)
+                if (load == freeLoad && gate.IsShown && GameUnifier.Current?.Settings.ShowFreeGames != false)
                 {
                     ShowFree(list);
                 }
@@ -289,18 +321,26 @@ namespace Playnite.DesktopApp.ViewModels
                 rareFound = await RareAchievements.GetAsync(main.Extensions, RareCount);
             }
 
-            var found = rareFound;
-            var byId = new Dictionary<Guid, GamesCollectionViewEntry>();
-            foreach (var entry in entries)
+            if (main.IsDisposing || !gate.IsShown)
             {
-                foreach (var copy in entry.Copies)
+                return;
+            }
+
+            if (copyEntries == null)
+            {
+                copyEntries = new Dictionary<Guid, GamesCollectionViewEntry>();
+                foreach (var entry in entries)
                 {
-                    byId[copy.Game.Id] = entry;
+                    foreach (var copy in entry.Copies)
+                    {
+                        copyEntries[copy.Game.Id] = entry;
+                    }
                 }
             }
 
+            var byId = copyEntries;
             var culture = Localization.ApplicationLanguageCultureInfo;
-            Rare = found.Where(a => byId.ContainsKey(a.GameId)).Select(a => new RareCard
+            var cards = rareFound.Where(a => byId.ContainsKey(a.GameId)).Select(a => new RareCard
             {
                 Entry = byId[a.GameId],
                 Name = a.Name,
@@ -309,6 +349,9 @@ namespace Playnite.DesktopApp.ViewModels
                 GameName = byId[a.GameId].DisplayName,
                 PercentText = string.Format(ResourceProvider.GetString("LOCAtrioRarePercent"), a.Percent.ToString(a.Percent < 1 ? "0.0#" : "0.#", culture))
             }).ToList();
+
+            Show(rare, cards, (a, b) => ReferenceEquals(a.Entry, b.Entry) && a.Name == b.Name && a.Description == b.Description &&
+                a.Icon == b.Icon && a.PercentText == b.PercentText && a.GameName == b.GameName, nameof(Rare));
         }
     }
 }

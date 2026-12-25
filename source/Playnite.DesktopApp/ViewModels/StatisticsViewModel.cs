@@ -1,4 +1,5 @@
-﻿using Playnite.Database;
+﻿using Playnite.Atrio;
+using Playnite.Database;
 using Playnite.Plugins;
 using Playnite.SDK;
 using Playnite.SDK.Models;
@@ -8,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.Windows.Threading;
 
 namespace Playnite.DesktopApp.ViewModels
 {
@@ -177,6 +179,8 @@ namespace Playnite.DesktopApp.ViewModels
         private IGameDatabaseMain database;
         private ExtensionFactory extensions;
         private PlayniteSettings settings;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
+        private DispatcherTimer refreshTimer;
 
         private GameStats globalStats;
         public GameStats GlobalStats
@@ -232,6 +236,19 @@ namespace Playnite.DesktopApp.ViewModels
             this.settings = settings;
             SelectedFilter = Filters[0];
 
+            // A sync adds games one by one: a page on screen waits for them to stop arriving.
+            refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            refreshTimer.Tick += (_, __) =>
+            {
+                refreshTimer.Stop();
+                Calculate();
+            };
+            gate.Outdated += (_, __) => refreshTimer.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                refreshTimer.Stop();
+                refreshTimer.Start();
+            }));
+
             NavigateBackCommand = new RelayCommand<object>((a) =>
             {
                 switchToLibraryViewAction();
@@ -241,17 +258,150 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 gameSelectionAction(a);
             });
+
+            // Hidden, the page only notes what changes: the work happens when it opens again.
+            if (database?.Games != null)
+            {
+                database.Games.ItemCollectionChanged += (_, __) => gate.Invalidate();
+                database.Games.ItemUpdated += (_, __) => gate.Invalidate();
+            }
+
+            if (database?.CompletionStatuses != null)
+            {
+                database.CompletionStatuses.ItemCollectionChanged += (_, __) => gate.Invalidate();
+                database.CompletionStatuses.ItemUpdated += (_, __) => gate.Invalidate();
+            }
+        }
+
+        /// <summary>The page is on screen.</summary>
+        public void Show()
+        {
+            gate.Show();
+            Calculate();
+        }
+
+        public void Hide()
+        {
+            gate.Hide();
+            refreshTimer?.Stop();
+        }
+
+        /// <summary>What the numbers depend on that no event reports: the day, the language, the theme and the choices of the page.</summary>
+        private string GetState()
+        {
+            var filter = SelectedFilterObject?.Value;
+            var filterId = filter is DatabaseObject databaseObject ? databaseObject.Id.ToString() :
+                filter is LibraryPlugin plugin ? plugin.Id.ToString() :
+                filter?.ToString();
+            return string.Join("|", IncludeHidden, SelectedFilter?.Field, filterId,
+                DateTime.Today.ToString("yyyy-MM-dd"),
+                Localization.ApplicationLanguageCultureInfo?.Name,
+                settings?.Theme);
         }
 
         public void Calculate()
         {
-            if (!database.IsOpen)
+            _ = CalculateAsync();
+        }
+
+        private static bool SameStat(BaseStatInfo a, BaseStatInfo b)
+        {
+            return a?.Value == b?.Value && a?.Percentage == b?.Percentage && a?.Name == b?.Name && a?.Game?.Id == b?.Game?.Id;
+        }
+
+        private static bool SameList(List<BaseStatInfo> current, List<BaseStatInfo> built)
+        {
+            return current != null && built != null && current.Count == built.Count &&
+                current.Zip(built, SameStat).All(a => a);
+        }
+
+        /// <summary>
+        /// The numbers to show: the ones on screen if nothing differs, or else the new ones, with the lists
+        /// that stayed equal carried over so that the page doesn't make their rows again.
+        /// </summary>
+        private static GameStats Keep(GameStats current, GameStats built)
+        {
+            if (current == null)
+            {
+                return built;
+            }
+
+            var topPlayed = SameList(current.TopPlayed, built.TopPlayed);
+            var completion = SameList(current.CompletionStates, built.CompletionStates);
+            var providers = SameList(current.GameProvider, built.GameProvider);
+            if (topPlayed && completion && providers &&
+                current.TotalCount == built.TotalCount &&
+                current.TotalPlayTime == built.TotalPlayTime &&
+                current.AvaragePlayTime == built.AvaragePlayTime &&
+                current.TotalInstallSize == built.TotalInstallSize &&
+                SameStat(current.Installed, built.Installed) &&
+                SameStat(current.NotInstalled, built.NotInstalled) &&
+                SameStat(current.Hidden, built.Hidden) &&
+                SameStat(current.Favorite, built.Favorite))
+            {
+                return current;
+            }
+
+            built.TopPlayed = topPlayed ? current.TopPlayed : built.TopPlayed;
+            built.CompletionStates = completion ? current.CompletionStates : built.CompletionStates;
+            built.GameProvider = providers ? current.GameProvider : built.GameProvider;
+            return built;
+        }
+
+        private async Task CalculateAsync()
+        {
+            if (database == null || !database.IsOpen)
             {
                 return;
             }
 
-            GlobalStats = FillData(false);
-            FilteredStats = FillData(true);
+            // The library is read inside the build, on this thread, so a rebuild after a change that
+            // landed while counting reads it again; the counting runs on another thread, with the old
+            // numbers still on screen.
+            try
+            {
+                await gate.RefreshAsync(GetState, () =>
+                {
+                    var games = database.Games.ToList();
+                    var pluginNames = new Dictionary<Guid, string>();
+                    foreach (var plugin in extensions.LibraryPlugins.ToList())
+                    {
+                        pluginNames[plugin.Id] = plugin.Name;
+                    }
+
+                    var fake = new FakePlayniteLibraryPlugin();
+                    pluginNames[fake.Id] = fake.Name;
+                    var completionNames = new Dictionary<Guid, string>();
+                    foreach (var status in database.CompletionStatuses)
+                    {
+                        completionNames[status.Id] = status.Name;
+                    }
+
+                    var hidden = IncludeHidden;
+                    var filterField = SelectedFilter?.Field ?? GameField.None;
+                    var filterValue = SelectedFilterObject?.Value;
+                    return Task.Run(() => Tuple.Create(
+                        FillData(games, false, hidden, filterField, filterValue, pluginNames, completionNames),
+                        FillData(games, true, hidden, filterField, filterValue, pluginNames, completionNames)));
+                }, result =>
+                {
+                    var totals = Keep(GlobalStats, result.Item1);
+                    if (totals != GlobalStats)
+                    {
+                        GlobalStats = totals;
+                    }
+
+                    var filtered = Keep(FilteredStats, result.Item2);
+                    if (filtered != FilteredStats)
+                    {
+                        FilteredStats = filtered;
+                    }
+                });
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                LogManager.GetLogger().Error(e, "Failed to put together the statistics.");
+            }
         }
 
         private void LoadFilterObjects()
@@ -322,7 +472,8 @@ namespace Playnite.DesktopApp.ViewModels
             }
         }
 
-        private GameStats FillData(bool filtered)
+        private GameStats FillData(List<Game> games, bool filtered, bool includeHidden, GameField filterField, object filterValue,
+            Dictionary<Guid, string> pluginNames, Dictionary<Guid, string> completionNames)
         {
             ulong totalGames = 0;
             ulong totalGamesWithPlayTime = 0;
@@ -334,22 +485,20 @@ namespace Playnite.DesktopApp.ViewModels
             ulong totalInstallSize = 0;
 
             var gameProviderStats = new Dictionary<Guid, ulong>();
-            var libPlugins = extensions.LibraryPlugins.ToList();
-            libPlugins.Add(new FakePlayniteLibraryPlugin());
-            foreach (var lib in libPlugins)
+            foreach (var id in pluginNames.Keys)
             {
-                gameProviderStats.Add(lib.Id, 0);
+                gameProviderStats.Add(id, 0);
             }
 
             var compStats = new Dictionary<Guid, ulong>();
-            foreach (var game in database.Games)
+            foreach (var game in games)
             {
-                if (game.Hidden && !IncludeHidden)
+                if (game.Hidden && !includeHidden)
                 {
                     continue;
                 }
 
-                if (filtered && !PassesFilter(game))
+                if (filtered && !PassesFilter(game, filterField, filterValue))
                 {
                     continue;
                 }
@@ -391,7 +540,7 @@ namespace Playnite.DesktopApp.ViewModels
                     gameProviderStats[game.PluginId] += 1;
                 }
 
-                if (database.CompletionStatuses[game.CompletionStatusId] != null)
+                if (completionNames.ContainsKey(game.CompletionStatusId))
                 {
                     if (compStats.TryGetValue(game.CompletionStatusId, out var currentCount))
                     {
@@ -408,11 +557,11 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 CompletionStates = compStats.
                     OrderByDescending(a => a.Value).
-                    Select(a => new BaseStatInfo(database.CompletionStatuses[a.Key].Name, a.Value, totalGames)).
+                    Select(a => new BaseStatInfo(completionNames[a.Key], a.Value, totalGames)).
                     ToList(),
                 GameProvider = gameProviderStats.
                 OrderByDescending(a => a.Value).
-                    Select(a => new BaseStatInfo(libPlugins.First(b => b.Id == a.Key).Name, a.Value, totalGames)).
+                    Select(a => new BaseStatInfo(pluginNames[a.Key], a.Value, totalGames)).
                     ToList(),
                 Favorite = new BaseStatInfo("", favorite, totalGames),
                 Hidden = new BaseStatInfo("", hidden, totalGames),
@@ -421,9 +570,9 @@ namespace Playnite.DesktopApp.ViewModels
                 TotalCount = totalGames,
                 TotalPlayTime = totalPlaytime,
                 AvaragePlayTime = totalGamesWithPlayTime > 0 ? totalPlaytime / totalGamesWithPlayTime : 0,
-                TopPlayed = database.Games.
-                    Where(a => !filtered || PassesFilter(a)).
-                    Where(a => !a.Hidden || (a.Hidden && IncludeHidden)).
+                TopPlayed = games.
+                    Where(a => !filtered || PassesFilter(a, filterField, filterValue)).
+                    Where(a => !a.Hidden || (a.Hidden && includeHidden)).
                     OrderByDescending(a => a.Playtime).
                     Take(50).
                     Select(a => new BaseStatInfo(a.Name, a.Playtime, totalPlaytime) { Game = a }).ToList(),
@@ -431,53 +580,52 @@ namespace Playnite.DesktopApp.ViewModels
             };
         }
 
-        private bool PassesFilter(Game game)
+        private bool PassesFilter(Game game, GameField filterField, object filterValue)
         {
-            if (SelectedFilter == null || SelectedFilterObject == null)
+            if (filterValue == null)
             {
                 return true;
             }
 
-            switch (SelectedFilter.Field)
+            switch (filterField)
             {
                 case GameField.None:
-                    FilterObjects = new List<FilterObject>();
                     break;
                 case GameField.PluginId:
-                    return game.PluginId == ((LibraryPlugin)SelectedFilterObject.Value).Id;
+                    return game.PluginId == ((LibraryPlugin)filterValue).Id;
                 case GameField.Genres:
-                    return game.GenreIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.GenreIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Features:
-                    return game.FeatureIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.FeatureIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Tags:
-                    return game.TagIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.TagIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Platforms:
-                    return game.PlatformIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.PlatformIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Developers:
-                    return game.DeveloperIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.DeveloperIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Publishers:
-                    return game.PublisherIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.PublisherIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Categories:
-                    return game.CategoryIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.CategoryIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.ReleaseYear:
-                    return game.ReleaseDate?.Year == (int?)SelectedFilterObject.Value;
+                    return game.ReleaseDate?.Year == (int?)filterValue;
                 case GameField.Series:
-                    return game.SeriesIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.SeriesIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.AgeRatings:
-                    return game.AgeRatingIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.AgeRatingIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Regions:
-                    return game.RegionIds?.Contains(((DatabaseObject)SelectedFilterObject.Value).Id) == true;
+                    return game.RegionIds?.Contains(((DatabaseObject)filterValue).Id) == true;
                 case GameField.Source:
-                    return game.SourceId == ((DatabaseObject)SelectedFilterObject.Value).Id;
+                    return game.SourceId == ((DatabaseObject)filterValue).Id;
                 case GameField.CompletionStatus:
-                    return game.CompletionStatusId == ((DatabaseObject)SelectedFilterObject.Value).Id;
+                    return game.CompletionStatusId == ((DatabaseObject)filterValue).Id;
                 case GameField.InstallationStatus:
-                    return SelectedFilterObject.Value is true && game.IsInstalled ||
-                        SelectedFilterObject.Value is false && !game.IsInstalled;
+                    return filterValue is true && game.IsInstalled ||
+                        filterValue is false && !game.IsInstalled;
                 default:
                     if (PlayniteEnvironment.ThrowAllErrors)
                     {
-                        throw new NotImplementedException($"PassesFilter {SelectedFilter.Field}");
+                        throw new NotImplementedException($"PassesFilter {filterField}");
                     }
                     break;
             }
@@ -487,7 +635,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void ReloadFilteredData()
         {
-            FilteredStats = FillData(true);
+            _ = CalculateAsync();
         }
     }
 }

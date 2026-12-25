@@ -5,8 +5,11 @@ using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,12 +19,72 @@ namespace Playnite.DesktopApp.ViewModels
 {
     public class CollectionTile : ObservableObject
     {
-        public GameCollection Collection { get; set; }
-        public string CountText { get; set; }
-        public string IconText { get; set; }
-        public GamesCollectionViewEntry FrontCover { get; set; }
-        public GamesCollectionViewEntry LeftCover { get; set; }
-        public GamesCollectionViewEntry RightCover { get; set; }
+        // The setters only notify what differs: a tile that stays is brought up to date without being remade.
+        private GameCollection collection;
+        public GameCollection Collection
+        {
+            get => collection;
+            set
+            {
+                var same = collection != null && value != null && collection.Name == value.Name && collection.Kind == value.Kind;
+                collection = value;
+                if (!same)
+                {
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(IsDynamic));
+                }
+            }
+        }
+
+        private string countText;
+        public string CountText
+        {
+            get => countText;
+            set
+            {
+                if (countText != value)
+                {
+                    countText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private string iconText;
+        public string IconText
+        {
+            get => iconText;
+            set
+            {
+                if (iconText != value)
+                {
+                    iconText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        private GamesCollectionViewEntry frontCover;
+        public GamesCollectionViewEntry FrontCover
+        {
+            get => frontCover;
+            set => SetCover(ref frontCover, value, nameof(FrontCover), nameof(HasFrontCover));
+        }
+
+        private GamesCollectionViewEntry leftCover;
+        public GamesCollectionViewEntry LeftCover
+        {
+            get => leftCover;
+            set => SetCover(ref leftCover, value, nameof(LeftCover), nameof(HasLeftCover));
+        }
+
+        private GamesCollectionViewEntry rightCover;
+        public GamesCollectionViewEntry RightCover
+        {
+            get => rightCover;
+            set => SetCover(ref rightCover, value, nameof(RightCover), nameof(HasRightCover));
+        }
+
         public bool HasFrontCover => FrontCover != null;
         public bool HasLeftCover => LeftCover != null;
         public bool HasRightCover => RightCover != null;
@@ -32,6 +95,26 @@ namespace Playnite.DesktopApp.ViewModels
         {
             get => isDropTarget;
             set => SetValue(ref isDropTarget, value);
+        }
+
+        private void SetCover(ref GamesCollectionViewEntry cover, GamesCollectionViewEntry value, string name, string hasName)
+        {
+            if (!ReferenceEquals(cover, value))
+            {
+                cover = value;
+                OnPropertyChanged(name);
+                OnPropertyChanged(hasName);
+            }
+        }
+
+        internal void Update(CollectionTile built)
+        {
+            Collection = built.Collection;
+            CountText = built.CountText;
+            IconText = built.IconText;
+            FrontCover = built.FrontCover;
+            LeftCover = built.LeftCover;
+            RightCover = built.RightCover;
         }
     }
 
@@ -62,18 +145,14 @@ namespace Playnite.DesktopApp.ViewModels
 
         private readonly DesktopAppViewModel main;
         private readonly DispatcherTimer refreshTimer;
+        private readonly PageRefreshGate gate = new PageRefreshGate();
         private FilterDraft draft;
-        private bool watching;
+        private bool librarySubscribed;
 
         private static AtrioSettings Settings => GameUnifier.Current.Settings;
         private GameCollection Active => main.ActiveCollection;
 
-        private List<CollectionTile> tiles;
-        public List<CollectionTile> Tiles
-        {
-            get => tiles;
-            set => SetValue(ref tiles, value);
-        }
+        public ObservableCollection<CollectionTile> Tiles { get; } = new ObservableCollection<CollectionTile>();
 
         /// <summary>Dragging and choosing filters need the list of games next to this page.</summary>
         public bool HasLibraryPanes => DesktopAppViewModel.UsesLibraryPanes;
@@ -171,6 +250,9 @@ namespace Playnite.DesktopApp.ViewModels
                     Refresh();
                 }
             };
+            gate.Outdated += (_, __) => RefreshSoon();
+
+            SubscribeLibrary();
 
             main.AppSettings.FilterSettings.FilterChanged += (_, __) =>
             {
@@ -243,16 +325,12 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void OnCollectionsChanged()
         {
+            gate.Invalidate();
             Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (main.IsDisposing)
                 {
                     return;
-                }
-
-                if (watching)
-                {
-                    RefreshSoon();
                 }
 
                 if (Active != null)
@@ -281,45 +359,69 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void Games_ItemCollectionChanged(object sender, ItemCollectionChangedEventArgs<Game> e)
         {
-            RefreshSoon();
+            OnLibraryChanged();
         }
 
         private void Games_ItemUpdated(object sender, ItemUpdatedEventArgs<Game> e)
         {
-            RefreshSoon();
+            OnLibraryChanged();
+        }
+
+        private void PlayHistory_Changed(object sender, EventArgs e)
+        {
+            // Playing changes the order and the covers of the tiles even before the game record follows.
+            OnLibraryChanged();
+        }
+
+        // Always noted, only worked on while on screen: a sync that touches a thousand games is one rebuild.
+        private void OnLibraryChanged()
+        {
+            gate.Invalidate();
+        }
+
+        private void SubscribeLibrary()
+        {
+            if (librarySubscribed || main.Database?.Games == null)
+            {
+                return;
+            }
+
+            librarySubscribed = true;
+            main.Database.Games.ItemCollectionChanged += Games_ItemCollectionChanged;
+            main.Database.Games.ItemUpdated += Games_ItemUpdated;
+            PlayHistory.Changed += PlayHistory_Changed;
         }
 
         public void StartWatching()
         {
-            watching = true;
-            if (main.Database?.Games != null)
-            {
-                main.Database.Games.ItemCollectionChanged -= Games_ItemCollectionChanged;
-                main.Database.Games.ItemCollectionChanged += Games_ItemCollectionChanged;
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-                main.Database.Games.ItemUpdated += Games_ItemUpdated;
-            }
+            SubscribeLibrary();
+            gate.Show();
         }
 
         public void StopWatching()
         {
-            watching = false;
+            gate.Hide();
             refreshTimer.Stop();
-            if (main.Database?.Games != null)
-            {
-                main.Database.Games.ItemCollectionChanged -= Games_ItemCollectionChanged;
-                main.Database.Games.ItemUpdated -= Games_ItemUpdated;
-            }
         }
 
         private List<LibraryGame> GetLibrary()
         {
-            var unifier = GameUnifier.Current;
+            return BuildLibrary(main.GamesView.Items, GameUnifier.Current);
+        }
+
+        private static List<LibraryGame> BuildLibrary(IEnumerable<GamesCollectionViewEntry> items, GameUnifier unifier)
+        {
             var seen = new HashSet<Guid>();
-            return main.GamesView.Items.
+            return items.
                 Where(a => unifier?.IsSecondaryCopy(a.Id) != true && seen.Add(a.Id)).
                 Select(a => new LibraryGame { Entry = a, Copies = GameCollections.GetCopies(a.Game, unifier) }).
                 ToList();
+        }
+
+        /// <summary>The games of a collection from a snapshot already taken, for work off the interface thread.</summary>
+        internal static List<GamesCollectionViewEntry> GetMembers(GameCollection collection, List<GamesCollectionViewEntry> entries, GameUnifier unifier)
+        {
+            return GetMembers(collection, BuildLibrary(entries, unifier));
         }
 
         private static List<GamesCollectionViewEntry> GetMembers(GameCollection collection, List<LibraryGame> library)
@@ -344,17 +446,57 @@ namespace Playnite.DesktopApp.ViewModels
             return Settings.HomeCollections.Select(a => all.FirstOrDefault(b => b.Id == a)).Where(a => a != null).ToList();
         }
 
+        /// <summary>What the tiles depend on that no event reports: the day, the language, the theme, the dynamic collections and the entries of the list.</summary>
+        private string GetState()
+        {
+            var settings = GameUnifier.Current?.Settings;
+            var items = main.GamesView.Items;
+            return string.Join("|",
+                DateTime.Today.ToString("yyyy-MM-dd"),
+                Localization.ApplicationLanguageCultureInfo?.Name,
+                main.AppSettings?.Theme,
+                settings == null ? "" : string.Join(",", settings.DynamicCollections ?? new List<Guid>()),
+                // The list makes new entries when it is grouped another way.
+                RuntimeHelpers.GetHashCode(items.FirstOrDefault()),
+                items.Count);
+        }
+
         public void Refresh()
+        {
+            _ = RefreshAsync();
+        }
+
+        private async Task RefreshAsync()
         {
             if (main.GamesView?.Items == null)
             {
                 return;
             }
 
-            var library = GetLibrary();
-            var list = new List<CollectionTile>();
-            var hasManual = main.Database.Categories.Any();
-            foreach (var collection in GameCollections.GetAll(main.Database, Settings))
+            try
+            {
+                // Only the references are copied on this thread, inside the build, so a rebuild after a
+                // change that landed meanwhile starts from the library as it is now; the per-game work
+                // runs on another thread, with the tiles already on screen still showing.
+                await gate.RefreshAsync(GetState, () =>
+                {
+                    var items = main.GamesView.Items.ToList();
+                    var unifier = GameUnifier.Current;
+                    var collections = GameCollections.GetAll(main.Database, Settings);
+                    var hasManual = main.Database.Categories.Any();
+                    return Task.Run(() => BuildTiles(BuildLibrary(items, unifier), collections, hasManual));
+                }, tiles => PageRefreshGate.Merge(Tiles, tiles, (a, b) => a.Collection.Id == b.Collection.Id, (a, b) => a.Update(b)));
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                LogManager.GetLogger().Error(e, "Failed to refresh the page of the collections.");
+            }
+        }
+
+        private static List<CollectionTile> BuildTiles(List<LibraryGame> library, List<GameCollection> collections, bool hasManual)
+        {
+            var tiles = new List<CollectionTile>();
+            foreach (var collection in collections)
             {
                 var members = GetMembers(collection, library);
                 if ((collection.Kind == GameCollectionKind.Hidden && members.Count == 0) ||
@@ -363,7 +505,7 @@ namespace Playnite.DesktopApp.ViewModels
                     continue;
                 }
 
-                list.Add(new CollectionTile
+                tiles.Add(new CollectionTile
                 {
                     Collection = collection,
                     CountText = GetCountText(members.Count),
@@ -374,7 +516,7 @@ namespace Playnite.DesktopApp.ViewModels
                 });
             }
 
-            Tiles = list;
+            return tiles;
         }
 
         public void Open(GameCollection collection)

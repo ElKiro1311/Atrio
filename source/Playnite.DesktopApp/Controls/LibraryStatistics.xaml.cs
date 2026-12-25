@@ -30,6 +30,17 @@ namespace Playnite.DesktopApp.Controls
         {
             DataContext = model;
             InitializeComponent();
+            IsVisibleChanged += (_, __) =>
+            {
+                if (IsVisible)
+                {
+                    model.Show();
+                }
+                else
+                {
+                    model.Hide();
+                }
+            };
         }
     }
 }

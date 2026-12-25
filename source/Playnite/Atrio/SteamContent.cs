@@ -73,6 +73,7 @@ namespace Playnite.Atrio
         private static Dictionary<string, int> recentMinutes;
         private static string recentSource;
         private static DateTime recentSourceTime;
+        private static readonly object recentLock = new object();
 
         public static readonly Guid SteamPluginId = Guid.Parse("CB91DFC9-B977-43BF-8E70-55F46E410FAB");
 
@@ -298,20 +299,38 @@ namespace Playnite.Atrio
                     return null;
                 }
 
-                var time = File.GetLastWriteTime(source);
-                if (recentMinutes == null || source != recentSource || time != recentSourceTime)
+                lock (recentLock)
                 {
-                    recentMinutes = ParseRecentMinutes(File.ReadAllText(source));
-                    recentSource = source;
-                    recentSourceTime = time;
-                }
+                    var time = File.GetLastWriteTime(source);
+                    if (recentMinutes == null || source != recentSource || time != recentSourceTime)
+                    {
+                        recentMinutes = ParseRecentMinutes(File.ReadAllText(source));
+                        recentSource = source;
+                        recentSourceTime = time;
+                    }
 
-                return recentMinutes.TryGetValue(appId, out var minutes) ? minutes : (int?)null;
+                    return recentMinutes.TryGetValue(appId, out var minutes) ? minutes : (int?)null;
+                }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 logger.Debug(e, "Failed to read the recent playtime of the Steam client.");
                 return null;
+            }
+        }
+
+        /// <summary>Changes when the Steam client writes its recent playtime again; 0 without Steam.</summary>
+        public static long GetRecentStamp()
+        {
+            try
+            {
+                var source = FindLocalConfig();
+                return source == null ? 0 : File.GetLastWriteTimeUtc(source).Ticks;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                logger.Debug(e, "Failed to look at the recent playtime of the Steam client.");
+                return 0;
             }
         }
 
