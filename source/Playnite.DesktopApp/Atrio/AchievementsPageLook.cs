@@ -104,6 +104,9 @@ namespace Playnite.DesktopApp.Atrio
                 return;
             }
 
+            // With any theme: it is not about the look.
+            PictureRetry.Watch(overview.GetType().Assembly);
+
             if (!(Window.GetWindow(overview) is Windows.MainWindow) || !ThemeWantsIt())
             {
                 return;
