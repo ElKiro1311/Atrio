@@ -1,8 +1,8 @@
 using CefSharp;
-using CefSameSite = CefSharp.Enums.CookieSameSite;
 using Microsoft.Web.WebView2.Core;
 using Playnite.Atrio;
 using Playnite.SDK;
+using Playnite.WebView;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -294,13 +294,13 @@ namespace Playnite.DesktopApp.Atrio
                     return;
                 }
 
-                var edgeCookies = (await edge.GetCookiesAsync(null)).Select(FromEdge).ToList();
+                var edgeCookies = (await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore).ToList();
                 var merge = CookieSync.FirstMerge(edgeCookies, cef);
                 foreach (var cookie in merge.Item1)
                 {
                     try
                     {
-                        edge.AddOrUpdateCookie(ToEdge(edge, cookie));
+                        edge.AddOrUpdateCookie(WindowsCookieJar.ToCore(edge, cookie));
                     }
                     catch (Exception e) when (!(e is OutOfMemoryException))
                     {
@@ -311,10 +311,10 @@ namespace Playnite.DesktopApp.Atrio
                 var manager = Cef.GetGlobalCookieManager();
                 foreach (var cookie in merge.Item2)
                 {
-                    await SetCefAsync(manager, cookie);
+                    await CefCookieJar.SetAsync(manager, cookie);
                 }
 
-                lastEdge = CookieSync.Picture((await edge.GetCookiesAsync(null)).Select(FromEdge));
+                lastEdge = CookieSync.Picture((await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore));
                 lastCef = CookieSync.Picture(await ReadCefAsync() ?? new List<BridgeCookie>());
                 remembered = true;
                 firstFromEdge = false;
@@ -325,27 +325,6 @@ namespace Playnite.DesktopApp.Atrio
             {
                 logger.Warn(e, "Failed to join the sessions of both browsers.");
             }
-        }
-
-        /// <summary>A cookie without HttpOnly can't replace one that has it: the second try keeps it.</summary>
-        private static async Task<bool> SetCefAsync(ICookieManager manager, BridgeCookie cookie)
-        {
-            try
-            {
-                if (await manager.SetCookieAsync(CookieSync.GetUrl(cookie), ToCef(cookie)) ||
-                    (!cookie.HttpOnly && await manager.SetCookieAsync(CookieSync.GetUrl(cookie), ToCef(cookie, true))))
-                {
-                    return true;
-                }
-
-                logger.Info($"The other browser refused the cookie {cookie.Name} of {cookie.Domain}.");
-            }
-            catch (Exception e) when (!(e is OutOfMemoryException))
-            {
-                logger.Debug(e, $"Failed to pass the cookie {cookie.Name} of {cookie.Domain} from Edge.");
-            }
-
-            return false;
         }
 
         /// <summary>From the other browser to Edge.</summary>
@@ -368,7 +347,7 @@ namespace Playnite.DesktopApp.Atrio
                 }
 
                 var changes = CookieSync.Changes(cef, lastCef);
-                var edgeBefore = (await edge.GetCookiesAsync(null)).Select(FromEdge).ToList();
+                var edgeBefore = (await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore).ToList();
                 changes = Tuple.Create(changes.Item1, CookieSync.SafeDeletes(changes.Item2, edgeBefore, lastEdge));
                 lastCef = CookieSync.Picture(cef);
                 if (changes.Item1.Count == 0 && changes.Item2.Count == 0)
@@ -398,7 +377,7 @@ namespace Playnite.DesktopApp.Atrio
                 {
                     try
                     {
-                        edge.AddOrUpdateCookie(ToEdge(edge, cookie));
+                        edge.AddOrUpdateCookie(WindowsCookieJar.ToCore(edge, cookie));
                     }
                     catch (Exception e) when (!(e is OutOfMemoryException))
                     {
@@ -406,7 +385,7 @@ namespace Playnite.DesktopApp.Atrio
                     }
                 }
 
-                var edgeNow = (await edge.GetCookiesAsync(null)).Select(FromEdge).ToList();
+                var edgeNow = (await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore).ToList();
                 CookieSync.Update(lastEdge, changes.Item1, changes.Item2, edgeNow);
                 SavePictures();
                 logger.Info($"Sessions to Edge: {changes.Item1.Count} cookies, {changes.Item2.Count} gone.");
@@ -439,7 +418,7 @@ namespace Playnite.DesktopApp.Atrio
                     return;
                 }
 
-                var current = (await edge.GetCookiesAsync(null)).Select(FromEdge).ToList();
+                var current = (await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore).ToList();
                 var changes = CookieSync.Changes(current, lastEdge);
                 if (firstFromEdge)
                 {
@@ -472,7 +451,7 @@ namespace Playnite.DesktopApp.Atrio
                             gone.Value = string.Empty;
                             gone.HttpOnly = true;
                             gone.Expires = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                            await manager.SetCookieAsync(CookieSync.GetUrl(gone), ToCef(gone));
+                            await manager.SetCookieAsync(CookieSync.GetUrl(gone), CefCookieJar.ToCef(gone));
                         }
                     }
                     catch (Exception e) when (!(e is OutOfMemoryException))
@@ -483,7 +462,7 @@ namespace Playnite.DesktopApp.Atrio
 
                 foreach (var cookie in changes.Item1)
                 {
-                    if (!await SetCefAsync(manager, cookie))
+                    if (!await CefCookieJar.SetAsync(manager, cookie))
                     {
                         refused++;
                     }
@@ -570,84 +549,6 @@ namespace Playnite.DesktopApp.Atrio
             }
         }
 
-        internal static async Task<List<BridgeCookie>> ReadCefAsync()
-        {
-            if (!Cef.IsInitialized.GetValueOrDefault())
-            {
-                return null;
-            }
-
-            var cookies = await Cef.GetGlobalCookieManager().VisitAllCookiesAsync();
-            return cookies.Select(a => new BridgeCookie
-            {
-                Name = a.Name,
-                Value = a.Value,
-                Domain = a.Domain,
-                Path = a.Path.IsNullOrEmpty() ? "/" : a.Path,
-                Expires = a.Expires,
-                HttpOnly = a.HttpOnly,
-                Secure = a.Secure,
-                SameSite = a.SameSite == CefSameSite.NoRestriction ? 1 : a.SameSite == CefSameSite.LaxMode ? 2 : a.SameSite == CefSameSite.StrictMode ? 3 : 0
-            }).ToList();
-        }
-
-        private static BridgeCookie FromEdge(CoreWebView2Cookie a)
-        {
-            return new BridgeCookie
-            {
-                Name = a.Name,
-                Value = a.Value,
-                Domain = a.Domain,
-                Path = a.Path.IsNullOrEmpty() ? "/" : a.Path,
-                Expires = a.IsSession ? (DateTime?)null : a.Expires,
-                HttpOnly = a.IsHttpOnly,
-                Secure = a.IsSecure,
-                SameSite = a.SameSite == CoreWebView2CookieSameSiteKind.None ? 1 : a.SameSite == CoreWebView2CookieSameSiteKind.Strict ? 3 : 2
-            };
-        }
-
-        private static CoreWebView2Cookie ToEdge(CoreWebView2CookieManager edge, BridgeCookie a)
-        {
-            var cookie = edge.CreateCookie(a.Name, a.Value, a.Domain, a.Path);
-            cookie.IsHttpOnly = a.HttpOnly;
-            cookie.IsSecure = a.Secure;
-            if (a.Expires.HasValue)
-            {
-                cookie.Expires = a.Expires.Value;
-            }
-
-            if (a.SameSite == 1)
-            {
-                cookie.SameSite = CoreWebView2CookieSameSiteKind.None;
-                cookie.IsSecure = true;
-            }
-            else if (a.SameSite == 3)
-            {
-                cookie.SameSite = CoreWebView2CookieSameSiteKind.Strict;
-            }
-            else
-            {
-                cookie.SameSite = CoreWebView2CookieSameSiteKind.Lax;
-            }
-
-            return cookie;
-        }
-
-        private static CefSharp.Cookie ToCef(BridgeCookie a, bool httpOnly = false)
-        {
-            return new CefSharp.Cookie
-            {
-                Name = a.Name,
-                Value = a.Value,
-
-                // A cookie of only one host goes without a domain: with one it would reach its subdomains.
-                Domain = a.Domain.StartsWith(".") ? a.Domain : null,
-                Path = a.Path,
-                Expires = a.Expires,
-                HttpOnly = a.HttpOnly || httpOnly,
-                Secure = a.Secure,
-                SameSite = a.SameSite == 1 ? CefSameSite.NoRestriction : a.SameSite == 3 ? CefSameSite.StrictMode : a.SameSite == 2 ? CefSameSite.LaxMode : CefSameSite.Unspecified
-            };
-        }
+        internal static Task<List<BridgeCookie>> ReadCefAsync() => CefCookieJar.ReadAllAsync();
     }
 }

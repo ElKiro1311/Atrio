@@ -1184,6 +1184,9 @@ namespace Playnite
                 return false;
             }
 
+            // Turning the Windows browser on or off for the stores takes their sessions along.
+            WebView.StoreSessions.Watch(AppSettings);
+
             try
             {
                 ExtensionFactory.CreatePluginFolders();
@@ -1438,6 +1441,8 @@ namespace Playnite
                     logger.Error(exc, "Failed to dispose Playnite objects.");
                 }
             }, new GlobalProgressOptions("LOCClosingPlaynite"));
+
+            WebView.StoreSessions.Flush();
 
             // This must run on main thread
             if (releaseCefSharp)

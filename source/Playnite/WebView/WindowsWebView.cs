@@ -34,6 +34,7 @@ namespace Playnite.WebView
         private static readonly Lazy<Dispatcher> dispatcher = new Lazy<Dispatcher>(Start);
 
         public static Dispatcher Dispatcher => dispatcher.Value;
+        public static bool IsStarted => dispatcher.IsValueCreated;
         public static bool IsCurrent => dispatcher.IsValueCreated && dispatcher.Value.CheckAccess();
 
         private static Dispatcher Start()
@@ -123,6 +124,9 @@ namespace Playnite.WebView
 
         public string DataFolder { get; }
 
+        /// <summary>What keeps these sessions the same as the ones of the browser of Atrio, if anything does.</summary>
+        internal Playnite.Atrio.SessionMirror Sessions { get; set; }
+
         public WindowsBrowserEnvironment(string dataFolder)
         {
             DataFolder = dataFolder;
@@ -192,6 +196,7 @@ namespace Playnite.WebView
         private CoreWebView2 core;
         private volatile bool disposed;
         private volatile bool canRunScript;
+        private bool blankPages;        // browser thread only
 
         // Browser thread only.
         private readonly List<Waiter> waiters = new List<Waiter>();
@@ -202,6 +207,10 @@ namespace Playnite.WebView
         private bool hasNavigated;
         private Task eventTail = Task.CompletedTask;
         private Task resourceTail = Task.CompletedTask;
+
+        // Browser thread only.
+        private static readonly List<WindowsWebView> open = new List<WindowsWebView>();
+        private static long life;
 
         private WindowsWebViewWindow window;
         private volatile string lastAddress = string.Empty;
@@ -253,6 +262,14 @@ namespace Playnite.WebView
             controller = await environment.CreateCoreWebView2ControllerAsync(offscreen ? messageOnlyParent : surface);
             controller.Bounds = new System.Drawing.Rectangle(0, 0, 1366, 768);      // the size of the Chromium off-screen view
             core = controller.CoreWebView2;
+            // With no other page open the browser had dropped its cookies of the session, even if its process is still
+            // the same one.
+            if (open.Count == 0)
+            {
+                life++;
+            }
+
+            open.Add(this);
 
             var options = core.Settings;
             // The Chromium view only honours this setting off screen.
@@ -268,6 +285,13 @@ namespace Playnite.WebView
             // SmartScreen stays as Windows brings it.
             options.AreDefaultScriptDialogsEnabled = !offscreen;
 
+            // Test builds keep what a page downloads in the folder of the test.
+            var downloads = Playnite.Atrio.AtrioInfo.GetTestSetting("ATRIO_WV2_DOWNLOADS");
+            if (!string.IsNullOrEmpty(downloads))
+            {
+                core.Profile.DefaultDownloadFolderPath = downloads;
+            }
+
             core.NavigationStarting += OnNavigationStarting;
             core.ContentLoading += (s, e) => canRunScript = true;
             core.NavigationCompleted += OnNavigationCompleted;
@@ -282,10 +306,10 @@ namespace Playnite.WebView
                 var title = core.DocumentTitle;
                 window?.Dispatcher.BeginInvoke(new Action(() => window.Title = string.IsNullOrEmpty(title) ? "Atrio" : string.Format("{0} - {1}", title, "Atrio")));
             };
-            if (offscreen)
-            {
-                core.NewWindowRequested += (s, e) => e.Handled = true;
-            }
+            // Like the Chromium of today: a page opens a window only for something the person did, and only in a view
+            // that has a window of its own.
+            core.NewWindowRequested += (s, e) => e.Handled = offscreen || !e.IsUserInitiated;
+            RefuseWhatTheChromiumViewRefuses();
 
             if (settings.ResourceLoadedCallback != null && settings.PassResourceContentStreamToCallback)
             {
@@ -302,7 +326,96 @@ namespace Playnite.WebView
             }
 
             await core.AddScriptToExecuteOnDocumentCreatedAsync(CefSharpShim);
+            // Before the first page: what this browser lacks reaches it.
+            await SyncSessionsAsync();
             return true;
+        }
+
+        // The Chromium view of today answers no to all of this by itself. The browser of Windows would ask in a box that
+        // may be in a view nobody sees. Downloads need nothing: both save them in the Downloads folder.
+        private void RefuseWhatTheChromiumViewRefuses()
+        {
+            core.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
+            IfTheBrowserHasIt(() => core.BasicAuthenticationRequested += (s, e) => e.Cancel = true);
+            // Opening another program from a page (a "something://" address).
+            IfTheBrowserHasIt(() => core.LaunchingExternalUriScheme += (s, e) => e.Cancel = true);
+        }
+
+        private static void IfTheBrowserHasIt(Action subscribe)
+        {
+            try
+            {
+                subscribe();
+            }
+            catch (Exception e) when (e is NotImplementedException || e is InvalidCastException)
+            {
+                logger.Warn("This version of the browser of Windows is too old for part of the store views: " + e.Message);
+            }
+        }
+
+        // ---------------------------------------------------------------- sessions
+
+        // Browser thread only.
+        private async Task SyncSessionsAsync()
+        {
+            if (factory.Sessions == null || core == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await factory.Sessions.SyncAsync(new WindowsCookieJar(core.CookieManager), (life << 32) | core.BrowserProcessId);
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                // The browser process may be gone: the view goes on without it.
+                logger.Warn(e, "Failed to pass the sessions of the view.");
+            }
+        }
+
+        /// <summary>Before the program closes: what the pages still open got new goes to the browser of Atrio.</summary>
+        internal static void SyncOpenViews()
+        {
+            if (BrowserThread.IsStarted && !BrowserThread.IsCurrent)
+            {
+                // One is enough: they all have the same cookies.
+                BrowserThread.Wait(async () =>
+                {
+                    var view = open.LastOrDefault();
+                    if (view != null)
+                    {
+                        await view.SyncSessionsAsync();
+                    }
+
+                    return true;
+                });
+            }
+        }
+
+        /// <summary>Runs a script on an empty page of that site, without asking the network for it.</summary>
+        internal object RunOnBlankPage(string origin, string script)
+        {
+            BrowserThread.Call(() =>
+            {
+                if (blankPages)
+                {
+                    return;
+                }
+
+                blankPages = true;
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested += (_, e) => e.Response = core.Environment.CreateWebResourceResponse(
+                    new MemoryStream(System.Text.Encoding.UTF8.GetBytes(PageStorage.BlankPage)), 200, "OK", "Content-Type: text/html");
+            });
+            NavigateAndWait(origin + "/");
+            var result = EvaluateScriptAsync(script).GetAwaiter().GetResult();
+            if (!result.Success)
+            {
+                throw new InvalidOperationException("The page storage script failed: " + result.Message);
+            }
+
+            return result.Result;
         }
 
         // ---------------------------------------------------------------- navigation
@@ -361,6 +474,8 @@ namespace Playnite.WebView
                 var callbacks = resourceTail;
                 CompleteWaiters(all: false);
                 RaiseLoading(false, callbacks);
+                // A sign in reaches the browser of Atrio without waiting for the view to close.
+                await SyncSessionsAsync();
             }
             catch (Exception error)
             {
@@ -619,6 +734,7 @@ namespace Playnite.WebView
                 }
 
                 await AllCookies();     // returns once the deletions are done
+                await SyncSessionsAsync();
                 return true;
             }, false).GetAwaiter().GetResult();
         }
@@ -683,6 +799,7 @@ namespace Playnite.WebView
 
                     core.CookieManager.AddOrUpdateCookie(cookie);
                     await AllCookies();
+                    await SyncSessionsAsync();
                 }
                 catch (ArgumentException e)
                 {
@@ -950,6 +1067,11 @@ namespace Playnite.WebView
             {
                 if (!disposed)
                 {
+                    BrowserThread.Wait(async () =>
+                    {
+                        await SyncSessionsAsync();
+                        return true;
+                    });
                     BrowserThread.Call(() =>
                     {
                         if (controller != null)
@@ -1004,9 +1126,20 @@ namespace Playnite.WebView
             }
 
             Close();
+            // The browser drops its cookies of the session when its last view closes: they are taken out first.
+            if (!BrowserThread.IsCurrent)
+            {
+                BrowserThread.Wait(async () =>
+                {
+                    await SyncSessionsAsync();
+                    return true;
+                });
+            }
+
             disposed = true;
             BrowserThread.Call(() =>
             {
+                open.Remove(this);
                 CompleteWaiters(all: true);
                 controller?.Close();
                 if (surface != IntPtr.Zero)

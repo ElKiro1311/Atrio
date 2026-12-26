@@ -64,6 +64,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\KeptPageTests.cs" Link="KeptPageTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PictureRetryTests.cs" Link="PictureRetryTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\WindowsBrowserTests.cs" Link="WindowsBrowserTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\SessionMirrorTests.cs" Link="SessionMirrorTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ArchivedFilesTests.cs" Link="ArchivedFilesTests.cs" />
     <Compile Include="..\..\..\source\Atrio.OptiScaler\Settings.cs" Link="OptiScalerSettings.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />

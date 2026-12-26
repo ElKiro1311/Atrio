@@ -71,7 +71,8 @@ namespace Playnite.WebView
             {
                 windowsEnvironment = new WindowsBrowserEnvironment(PlaynitePaths.StoreBrowserPath)
                 {
-                    OwnerProvider = () => WindowManager.CurrentWindow
+                    OwnerProvider = () => WindowManager.CurrentWindow,
+                    Sessions = StoreSessions.Mirror
                 };
             }
 
@@ -80,6 +81,7 @@ namespace Playnite.WebView
 
         private IWebView Create(WebViewSettings settings, bool offscreen)
         {
+            StoreSessions.Wait();
             if (!UseWindowsBrowser)
             {
                 return CefCreator(settings, offscreen);
