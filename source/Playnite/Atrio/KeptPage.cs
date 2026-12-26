@@ -22,6 +22,7 @@ namespace Playnite.Atrio
         private DateTime built;
         private object builtWith;
         private int stale;
+        private long changed;
         private string folder;
         private FileSystemWatcher watcher;
 
@@ -48,12 +49,18 @@ namespace Playnite.Atrio
             folder = dataFolder;
         }
 
+        /// <summary>Whether there is a page that <see cref="Get"/> would hand back as it is.</summary>
+        public bool IsCurrent => page != null && !MayBeOld(now(), BuiltWith?.Invoke());
+
+        /// <summary>When something the page shows last changed, to leave a run of changes to finish.</summary>
+        public DateTime LastChange => new DateTime(Interlocked.Read(ref changed));
+
         /// <summary>The kept page, or a new one if there is none or it may be out of date.</summary>
         public FrameworkElement Get()
         {
             var time = now();
             var with = BuiltWith?.Invoke();
-            if (page != null && (stale != 0 || time - built >= life || time.Date != built.Date || !Equals(with, builtWith)))
+            if (page != null && MayBeOld(time, with))
             {
                 Drop();
             }
@@ -74,9 +81,15 @@ namespace Playnite.Atrio
             return page;
         }
 
+        private bool MayBeOld(DateTime time, object with)
+        {
+            return stale != 0 || time - built >= life || time.Date != built.Date || !Equals(with, builtWith);
+        }
+
         /// <summary>Something the page shows may have changed. Safe to call from any thread and very often.</summary>
         public void Invalidate()
         {
+            Interlocked.Exchange(ref changed, now().Ticks);
             if (Interlocked.Exchange(ref stale, 1) != 0)
             {
                 return;
@@ -109,7 +122,8 @@ namespace Playnite.Atrio
             }
         }
 
-        private void StartWatching()
+        // Also before the first page, so that what is being written is known by whoever builds it ahead of time.
+        internal void StartWatching()
         {
             if (watcher != null || folder == null || !Directory.Exists(folder))
             {

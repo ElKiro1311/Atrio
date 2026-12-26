@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Playnite.Atrio
@@ -12,7 +13,8 @@ namespace Playnite.Atrio
     /// the user leaves it, hidden and with its layout suspended, so that coming back doesn't mount, measure and draw
     /// all of it again. While away it is not laid out or drawn, like a page that was taken off the window. The other
     /// pages are taken off when left. A page that fades in (see <see cref="PageFade"/>) does it over the kept one that
-    /// was there, which is left once the new one covers it.
+    /// was there, which is left once the new one covers it. A kept page can also be mounted before anybody asks for
+    /// it, with <see cref="Prepare"/> and <see cref="Stow"/>.
     /// </summary>
     public class PageKeeper : Grid
     {
@@ -20,6 +22,8 @@ namespace Playnite.Atrio
         private sealed class Slot : Border
         {
             public bool Away;
+            // Mounted ahead of time and still filling: laid out under the page on screen, unseen.
+            public bool Preparing;
         }
 
         // What WPF does to a subtree taken off the window: nothing in it is measured, arranged or drawn until it's
@@ -85,10 +89,68 @@ namespace Playnite.Atrio
             return false;
         }
 
+        /// <summary>
+        /// Mounts a kept page that isn't on screen and lays it out where it will be shown, without showing it, so that
+        /// it can read what it shows and build its lists. It's hidden again with <see cref="Stow"/>, or shown as it is
+        /// if the user asks for it first.
+        /// </summary>
+        /// <returns>False if the page can't be kept or is already mounted somewhere.</returns>
+        public bool Prepare(FrameworkElement page)
+        {
+            if (!CanKeep || page == null || !GetKeep(page) || page.Parent != null)
+            {
+                return false;
+            }
+
+            var slot = new Slot { Child = page, Preparing = true, Opacity = 0, IsHitTestVisible = false };
+            // Nothing in it is reached with the keys or the controller.
+            KeyboardNavigation.SetTabNavigation(slot, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetDirectionalNavigation(slot, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetControlTabNavigation(slot, KeyboardNavigationMode.None);
+            // A page that puts the focus on one of its controls when it opens must not take it from the one in use.
+            slot.PreviewGotKeyboardFocus += RefuseFocus;
+            // Under the page on screen.
+            Children.Insert(0, slot);
+            return true;
+        }
+
+        /// <summary>Whether the page is mounted by <see cref="Prepare"/> and not yet stowed or shown.</summary>
+        public bool IsPreparing(FrameworkElement page)
+        {
+            return page?.Parent is Slot slot && slot.Parent == this && slot.Preparing;
+        }
+
+        /// <summary>Hides a prepared page like one that was left: from here on it does no work until it's shown.</summary>
+        public void Stow(FrameworkElement page)
+        {
+            if (IsPreparing(page))
+            {
+                var slot = (Slot)page.Parent;
+                EndPreparing(slot);
+                Hide(slot, page);
+            }
+        }
+
+        private static void RefuseFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            e.Handled = true;
+        }
+
+        private static void EndPreparing(Slot slot)
+        {
+            slot.Preparing = false;
+            slot.PreviewGotKeyboardFocus -= RefuseFocus;
+            slot.ClearValue(OpacityProperty);
+            slot.ClearValue(IsHitTestVisibleProperty);
+            slot.ClearValue(KeyboardNavigation.TabNavigationProperty);
+            slot.ClearValue(KeyboardNavigation.DirectionalNavigationProperty);
+            slot.ClearValue(KeyboardNavigation.ControlTabNavigationProperty);
+        }
+
         private static void OnKeepChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
         {
-            if (!(bool)e.NewValue && sender is FrameworkElement page && page.Parent is Slot slot && slot.Away &&
-                slot.Parent is PageKeeper keeper)
+            if (!(bool)e.NewValue && sender is FrameworkElement page && page.Parent is Slot slot &&
+                (slot.Away || slot.Preparing) && slot.Parent is PageKeeper keeper)
             {
                 keeper.Remove(slot);
             }
@@ -129,8 +191,15 @@ namespace Playnite.Atrio
                 return;
             }
 
-            if (page.Parent is Slot slot && slot.Parent == this)
+            if (page.Parent is Slot slot && slot.Parent == this && slot.Preparing)
             {
+                // Asked for before it was stowed: it's already in place.
+                EndPreparing(slot);
+                current = slot;
+            }
+            else if (page.Parent is Slot kept && kept.Parent == this)
+            {
+                slot = kept;
                 slot.Away = false;
                 resumeLayout(slot, page);
                 slot.Visibility = Visibility.Visible;
@@ -199,17 +268,22 @@ namespace Playnite.Atrio
             slot.IsHitTestVisible = true;
             if (CanKeep && slot.Child is FrameworkElement page && GetKeep(page))
             {
-                // A popup is a window of its own: hiding the page would leave it open on top of the next one.
-                ClosePopups(slot);
-                page.RaiseEvent(new RoutedEventArgs(LeavingEvent, page));
-                slot.Away = true;
-                slot.Visibility = Visibility.Collapsed;
-                suspendLayout(page);
+                Hide(slot, page);
             }
             else
             {
                 Remove(slot);
             }
+        }
+
+        private static void Hide(Slot slot, FrameworkElement page)
+        {
+            // A popup is a window of its own: hiding the page would leave it open on top of the next one.
+            ClosePopups(slot);
+            page.RaiseEvent(new RoutedEventArgs(LeavingEvent, page));
+            slot.Away = true;
+            slot.Visibility = Visibility.Collapsed;
+            suspendLayout(page);
         }
 
         private void Remove(Slot slot)

@@ -199,6 +199,15 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void AFirstReadThatTakesLongIsWaitedForTest()
+        {
+            // With tens of thousands of files it took the add-on more than 15 s, and giving up then made the lists
+            // on the thread of the window, which stopped it for as long.
+            var wait = (TimeSpan)typeof(AchievementProgress).GetField("libraryWait", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            Assert.GreaterOrEqual(wait, TimeSpan.FromMinutes(1));
+        }
+
+        [Test]
         public void TheSwitchedOffSettingAsksForTheListsAsBeforeTest()
         {
             var service = new FakeThemeService();

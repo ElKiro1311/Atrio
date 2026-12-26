@@ -27,7 +27,9 @@ namespace Playnite.Atrio
         }
 
         private static readonly object libraryLoad = new object();
-        private static TimeSpan libraryWait = TimeSpan.FromSeconds(15);
+        // Long, because the first read of a large library takes a while and asking directly would do it again on the
+        // thread of the window. The wait is on a thread of the pool.
+        private static TimeSpan libraryWait = TimeSpan.FromMinutes(2);
         private static object refreshAskedOf;
 
         /// <summary>

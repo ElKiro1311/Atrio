@@ -1354,6 +1354,8 @@ namespace Playnite.DesktopApp.ViewModels
             Extensions.DeferredPluginStarted -= Extensions_DeferredPluginStarted;
             GamesView?.Dispose();
             GamesStats?.Dispose();
+            achievementsPreloader?.Dispose();
+            achievementsPage?.Dispose();
             AppSettings.FilterSettings.PropertyChanged -= FilterSettings_PropertyChanged;
             Window.Window.LocationChanged -= Window_LocationChanged;
         }

@@ -73,6 +73,12 @@ namespace Playnite.Atrio
         public bool WishlistAlerts { get; set; } = true;
 
         /// <summary>
+        /// The tab of the achievements was opened the last time Atrio ran, or has been in this run: only then is its
+        /// page built before being asked for, so that whoever doesn't use it pays no memory for it.
+        /// </summary>
+        public bool AchievementsOpened { get; set; }
+
+        /// <summary>
         /// The extensions of the browser the person turned on, by their identity in the Chrome Web Store. None at first:
         /// each one is downloaded from there.
         /// </summary>

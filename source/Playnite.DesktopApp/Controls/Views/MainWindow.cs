@@ -67,6 +67,7 @@ namespace Playnite.DesktopApp.Controls.Views
                 if (Pages == null)
                 {
                     Pages = new PageKeeper();
+                    mainModel.Pages = Pages;
                     BindingTools.SetBinding(Pages,
                         PageKeeper.PageProperty,
                         mainModel,

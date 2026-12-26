@@ -216,6 +216,12 @@ namespace Playnite.DesktopApp.ViewModels
         // For what no notice tells in the page of the achievements, like how long ago something was.
         private static readonly TimeSpan achievementsPageLife = TimeSpan.FromMinutes(10);
         private KeptPage achievementsPage;
+        private PagePreloader achievementsPreloader;
+        private SidebarItem achievementsSideItem;
+        private Task<bool> achievementsData;
+
+        /// <summary>What shows the page of the tab. The window sets it.</summary>
+        internal PageKeeper Pages { get; set; }
 
         /// <summary>What is marked on the row of tabs, what opens and when.</summary>
         internal TabSwitchCoordinator Tabs => tabs ?? (tabs = CreateTabs());
@@ -323,6 +329,7 @@ namespace Playnite.DesktopApp.ViewModels
         private void AddAchievementsButtons(SidebarItem item)
         {
             var open = item.Opened;
+            achievementsSideItem = item;
             // The add-on reads its data when its page is built: the page is kept while nothing it shows may have changed.
             achievementsPage = new KeptPage(() => CreateAchievementsPage(open), achievementsPageLife);
             // The look given to the page copies the accent color.
@@ -331,7 +338,14 @@ namespace Playnite.DesktopApp.ViewModels
             item.Opened = () =>
             {
                 Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
-                return (Control)achievementsPage.Get();
+                var page = (Control)achievementsPage.Get();
+                var settings = GameUnifier.Current?.Settings;
+                if (settings != null)
+                {
+                    achievementsPreloader?.Visited(settings, settings.Save);
+                }
+
+                return page;
             };
         }
 
@@ -362,6 +376,8 @@ namespace Playnite.DesktopApp.ViewModels
             Atrio.AchievementsPageLook.Register(page, buttons);
             var host = new ContentControl { Content = page, Focusable = false };
             Atrio.AchievementsPageLook.KeepColumns(host);
+            // Hidden, it would go on using the processor: built ahead of time, also before the user ever goes there.
+            PageQuiet.Keep(host);
             return host;
         }
 
@@ -385,6 +401,63 @@ namespace Playnite.DesktopApp.ViewModels
             Watch(Database.Categories);
             Watch(Database.Tags);
             Watch(Database.CompletionStatuses);
+
+            // Built while nothing else goes on, so that going there finds it ready: only for who uses the page.
+            achievementsPreloader = new PagePreloader(achievementsPage, () => Pages, CanPrepareAchievements,
+                page => ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any())
+            {
+                Ready = AchievementsDataAnswers
+            };
+            var atrio = GameUnifier.Current?.Settings;
+            if (atrio != null)
+            {
+                achievementsPreloader.StartWithProgram(atrio, atrio.Save);
+            }
+        }
+
+        private bool CanPrepareAchievements()
+        {
+            bool IsAchievements(object tab) => (tab as SidebarWrapperItem)?.SideItem == achievementsSideItem;
+
+            var id = Playnite.Atrio.AtrioInfo.AchievementsPluginId;
+            return !IsDisposing &&
+                !Extensions.IsDeferredPluginPending(id) &&
+                !IsAchievements(Tabs.OpenId) && !IsAchievements(Tabs.PendingId) &&
+                OpenGames.GetOpenGames().Count == 0 &&
+                !(PlayniteApplication.Current?.GamesEditor?.RunningGames.Count > 0) &&
+                !PagePreloader.AnotherAppHasTheScreen();
+        }
+
+        // The add-on answers about its data under the lock it holds while it reads them, so it is asked on another
+        // thread. Once it answers, building the page doesn't wait for that lock on the thread of the window.
+        private bool AchievementsDataAnswers()
+        {
+            if (achievementsData?.IsCompleted != true)
+            {
+                if (achievementsData == null && Extensions.Plugins.TryGetValue(Playnite.Atrio.AtrioInfo.AchievementsPluginId, out var loaded))
+                {
+                    achievementsData = Task.Run(() => HasAchievementsData(loaded.Plugin));
+                }
+
+                return false;
+            }
+
+            var has = achievementsData.Status == TaskStatus.RanToCompletion && achievementsData.Result;
+            // Asked again before the next one.
+            achievementsData = null;
+            return has;
+        }
+
+        // Without data the page of the add-on is its welcome, which saves settings when shown: that one waits for the user.
+        private static bool HasAchievementsData(Plugin plugin)
+        {
+            object Value(object of, string name) => of?.GetType().GetProperty(name)?.GetValue(of);
+
+            var persisted = Value(Value(plugin, "Settings"), "Persisted");
+            var data = Value(plugin, "AchievementDataService");
+            return Value(persisted, "FirstTimeSetupCompleted") is true &&
+                Value(persisted, "SeenThemeMigration") is true &&
+                data?.GetType().GetMethod("HasCachedGameData", Type.EmptyTypes)?.Invoke(data, null) is true;
         }
 
         private Button CreateAchievementsButton(string textKey)
