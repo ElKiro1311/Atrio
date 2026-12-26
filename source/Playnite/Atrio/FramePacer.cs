@@ -54,17 +54,18 @@ namespace Playnite.Atrio
         /// <summary>Calls the movement once per frame with the seconds since the last one, until it returns false.</summary>
         public void Add(Func<double, bool> movement)
         {
-            if (movements.Contains(movement))
+            if (!movements.Contains(movement))
             {
-                return;
+                if (movements.Count == 0)
+                {
+                    lastTick = clock.Elapsed.TotalSeconds;
+                }
+
+                movements.Add(movement);
             }
 
-            if (movements.Count == 0)
-            {
-                lastTick = clock.Elapsed.TotalSeconds;
-            }
-
-            movements.Add(movement);
+            // Also when it was already there: its window may have gone past while the interface
+            // was busy (or a tick stopped asking for frames), and only this wakes the pacer again.
             KeepFor(TimeSpan.FromMilliseconds(200));
         }
 

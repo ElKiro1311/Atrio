@@ -22,6 +22,7 @@ namespace Playnite.Behaviors
         private readonly Func<double, bool> step;
         private double position;
         private double lastSet;
+        private double lastObserved;
         private double speed;
 
         public bool IsAnimating { get; private set; }
@@ -46,8 +47,11 @@ namespace Playnite.Behaviors
                 IsAnimating = true;
                 position = scroller.VerticalOffset;
                 lastSet = position;
-                FramePacer.Current.Add(step);
+                lastObserved = position;
             }
+
+            // Every notch asks again, even mid-glide: if the glide stalled, this is what wakes it.
+            FramePacer.Current.Add(step);
         }
 
         public void Stop()
@@ -57,13 +61,22 @@ namespace Playnite.Behaviors
 
         private bool Step(double seconds)
         {
-            if (!IsAnimating || !scroller.IsVisible)
+            // Its own Visibility stops the glide, not IsVisible: a scroller outside a window (or under
+            // a hidden ancestor) reports IsVisible false, and that used to abandon a glide in flight.
+            if (!IsAnimating || scroller.Visibility != Visibility.Visible)
             {
                 IsAnimating = false;
                 return false;
             }
 
-            var moved = scroller.VerticalOffset - lastSet;
+            // Only the part of the change outside what our own last ScrollTo asked for counts as
+            // external: with the PC loaded that ScrollTo applies late, and counting the lag as an
+            // external move kept subtracting it from the target, so the glide landed short.
+            var current = scroller.VerticalOffset;
+            var low = Math.Min(lastObserved, lastSet);
+            var high = Math.Max(lastObserved, lastSet);
+            var moved = current > high ? current - high : current < low ? current - low : 0;
+            lastObserved = current;
             if (Math.Abs(moved) > Math.Max(50, scroller.ViewportHeight / 2))
             {
                 // Something else took the content to another place (another list, back to the top): it stays there.
