@@ -1,0 +1,6 @@
+Id: AtrioBrowserProbe
+Name: Browser cost probe
+Author: Test
+Version: 1.0
+Module: BrowserProbe.dll
+Type: GenericPlugin

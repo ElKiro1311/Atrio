@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>BrowserProbe</AssemblyName>
+    <LangVersion>12</LangVersion>
+    <UseWpf>true</UseWpf>
+    <PlatformTarget>x86</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Playnite.SDK"><HintPath>$(AtrioApp)\Playnite.SDK.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

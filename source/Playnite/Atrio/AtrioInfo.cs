@@ -162,5 +162,11 @@ namespace Playnite.Atrio
         }
 
         public static bool IsTestRun => !string.IsNullOrEmpty(GetTestSetting("ATRIO_CAPTURA"));
+
+        /// <summary>A test build can keep the browser muted whatever its tab says, to play audio nobody hears.</summary>
+        public static bool IsBrowserKeptMuted => GetTestSetting("ATRIO_BROWSER_MUTED") != null;
+
+        /// <summary>What the browser is muted with when the program wants it muted or not.</summary>
+        public static bool BrowserMuted(bool muted) => muted || IsBrowserKeptMuted;
     }
 }

@@ -37,6 +37,30 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void OnlyATestBuildKeepsTheBrowserMutedTest()
+        {
+            const string setting = "ATRIO_BROWSER_MUTED";
+            var before = Environment.GetEnvironmentVariable(setting);
+            try
+            {
+                Environment.SetEnvironmentVariable(setting, null);
+                Assert.IsFalse(Playnite.Atrio.AtrioInfo.BrowserMuted(false));
+                Assert.IsTrue(Playnite.Atrio.AtrioInfo.BrowserMuted(true));
+
+                // A published build ignores the environment: there, the sound stays as the program wants it.
+                Environment.SetEnvironmentVariable(setting, "1");
+                var testBuild = Playnite.Atrio.AtrioInfo.GetTestSetting(setting) != null;
+                TestContext.Progress.WriteLine($"Test build: {testBuild}");
+                Assert.AreEqual(testBuild, Playnite.Atrio.AtrioInfo.BrowserMuted(false));
+                Assert.IsTrue(Playnite.Atrio.AtrioInfo.BrowserMuted(true));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(setting, before);
+            }
+        }
+
+        [Test]
         public void SwitchOffAlwaysCefTest()
         {
             Assert.IsFalse(settings.StoreWebViewsUseWindowsBrowser, "The switch is off by default.");

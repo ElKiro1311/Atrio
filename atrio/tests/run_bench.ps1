@@ -14,6 +14,8 @@ New-Item -ItemType Directory -Force $Captures | Out-Null
 Remove-Item (Join-Path $Captures 'guion.log') -ErrorAction SilentlyContinue
 Copy-Item $Script (Join-Path $Captures 'guion.txt') -Force
 $env:ATRIO_CAPTURA = $Captures
+# The windows are off screen, not the sound: the browser of Windows runs muted in a test, with no audio output.
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS --mute-audio --disable-audio-output".Trim()
 $arguments = @('--userdatadir', "`"$Data`"", '--hidesplashscreen')
 if (-not $WithSync) { $arguments += '--nolibupdate' }
 $process = Start-Process -FilePath $Exe -ArgumentList $arguments -PassThru

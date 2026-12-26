@@ -10,7 +10,10 @@ param(
     [Alias('Segundos')][int]$Seconds = 40,
     [Alias('ParaCerrar')][string]$ToClose = '',
     [Alias('EsperaFinal')][int]$FinalWait = 0,
-    [Alias('Directorio')][string]$Directory = ''
+    [Alias('Directorio')][string]$Directory = '',
+    # The program keeps the sound of its browser off by itself (ATRIO_BROWSER_MUTED, only in test builds): the one test
+    # that needs Edge to count a page as playing audio. Every other test leaves this out.
+    [switch]$BrowserMutedByAtrio
 )
 Add-Type -TypeDefinition @'
 using System;
@@ -63,6 +66,14 @@ public static class SeparateDesktop
 $name = 'AtrioTest' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $desktop = [SeparateDesktop]::CreateDesktop($name, [IntPtr]::Zero, [IntPtr]::Zero, 0, [uint32]'0x10000000', [IntPtr]::Zero)
 if ($desktop -eq [IntPtr]::Zero) { throw 'The separate desktop could not be created' }
+
+# The separate desktop hides the windows, not the sound: the browser of Windows runs muted from the start in a test, and
+# with no audio output, so it never opens a sound session. Note that Edge then doesn't count a page as playing audio.
+if (-not $BrowserMutedByAtrio) {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS --mute-audio --disable-audio-output".Trim()
+} elseif (-not $env:ATRIO_BROWSER_MUTED) {
+    throw 'Without the mute flags, ATRIO_BROWSER_MUTED must be set'
+}
 
 # -Directory: another working folder, such as the one when starting with Windows (System32).
 $workFolder = if ($Directory -ne '') { $Directory } else { Split-Path $Exe }

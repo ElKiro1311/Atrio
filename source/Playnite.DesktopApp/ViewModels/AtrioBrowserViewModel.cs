@@ -39,6 +39,18 @@ namespace Playnite.DesktopApp.ViewModels
         private bool visitedSteam;
         private bool shown;
 
+        // While nobody sees the page (another tab, the window minimized or in the tray) the engine of Windows draws
+        // nothing of it and, a while later, the page is suspended: it takes no processor and Windows gets its memory
+        // back. It comes back as it was, with what was written in its fields. A page that plays sound or downloads
+        // something is left as it is. A game brings nothing of its own: launching one minimizes Atrio unless the person
+        // chose otherwise, and a window left on screen may be on another monitor, being read.
+        private readonly DispatcherTimer restTimer;
+        private readonly HashSet<CoreWebView2DownloadOperation> downloads = new HashSet<CoreWebView2DownloadOperation>();
+        private Window watchedWindow;
+
+        /// <summary>Unseen for this long before it is suspended, so a quick look elsewhere freezes nothing.</summary>
+        private const int RestAfterSeconds = 30;
+
         /// <summary>Until then, the pages of extensions open by themselves (see IsUnaskedExtensionPage).</summary>
         private DateTime quietUntil = DateTime.MinValue;
 
@@ -93,6 +105,15 @@ namespace Playnite.DesktopApp.ViewModels
 
             cookieHeartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             cookieHeartbeat.Tick += async (_, __) => await PassSessionsFromEdgeAsync();
+
+            // Test builds don't wait as long.
+            restTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(int.TryParse(AtrioInfo.GetTestSetting("ATRIO_BROWSER_REST_SECONDS"), out var seconds)
+                    ? seconds
+                    : RestAfterSeconds)
+            };
+            restTimer.Tick += async (_, __) => await SuspendPageAsync();
         }
 
         private FrameworkElement CreateBrowser()
@@ -128,7 +149,7 @@ namespace Playnite.DesktopApp.ViewModels
                 if (e.NewValue is bool initialized && initialized)
                 {
                     InAppBrowserLanguage.Apply(view, main.AppSettings.Language);
-                    if (!shown)
+                    if (AtrioInfo.BrowserMuted(!shown))
                     {
                         view.GetBrowserHost()?.SetAudioMuted(true);
                     }
@@ -187,6 +208,8 @@ namespace Playnite.DesktopApp.ViewModels
             edge = null;
             edgeReady = null;
             edgeStarted = false;
+            restTimer.Stop();
+            downloads.Clear();
             cookieTimer.Stop();
             cookieHeartbeat.Stop();
             browser = CreateChromium();
@@ -219,7 +242,14 @@ namespace Playnite.DesktopApp.ViewModels
             var core = view.CoreWebView2;
             core.Settings.IsStatusBarEnabled = true;
             core.Settings.AreDevToolsEnabled = PlayniteEnvironment.IsDebugBuild || Environment.GetEnvironmentVariable("ATRIO_BANCO") == "1";
-            core.IsMuted = !shown;
+            MuteEdge(core, !shown);
+
+            // Test builds keep what a page downloads in the folder of the test.
+            var downloadsFolder = AtrioInfo.GetTestSetting("ATRIO_WV2_DOWNLOADS");
+            if (!string.IsNullOrEmpty(downloadsFolder))
+            {
+                core.Profile.DefaultDownloadFolderPath = downloadsFolder;
+            }
 
             core.ProcessFailed += (_, e) =>
             {
@@ -309,7 +339,44 @@ namespace Playnite.DesktopApp.ViewModels
                 }
             };
 
-            core.NavigationCompleted += (_, __) => RestartCookieTimer();
+            core.NavigationCompleted += (_, __) =>
+            {
+                RestartCookieTimer();
+
+                // Going somewhere wakes a suspended page: unseen, it rests again.
+                UpdateRest();
+            };
+
+            core.IsDocumentPlayingAudioChanged += (_, __) =>
+            {
+                if (AtrioInfo.IsBrowserKeptMuted)
+                {
+                    logger.Info($"Browser muted for the test: playing audio = {core.IsDocumentPlayingAudio}, IsMuted = {core.IsMuted}");
+                }
+
+                UpdateRest();
+            };
+            core.DownloadStarting += (_, e) =>
+            {
+                var download = e.DownloadOperation;
+                downloads.Add(download);
+                download.StateChanged += (s, a) =>
+                {
+                    // One that was interrupted can go on again.
+                    if (download.State == CoreWebView2DownloadState.InProgress)
+                    {
+                        downloads.Add(download);
+                    }
+                    else
+                    {
+                        downloads.Remove(download);
+                    }
+
+                    UpdateRest();
+                };
+                UpdateRest();
+            };
+
             await cookies.SyncAsync(core.CookieManager);
 
             // The engine could have failed meanwhile, and the other one took its place.
@@ -320,6 +387,7 @@ namespace Playnite.DesktopApp.ViewModels
 
             // The page opens right away; the extensions loaded before are in the browser already.
             edgeStarted = true;
+            WatchWindow();
             if (!Address.IsNullOrEmpty())
             {
                 pageWanted = Address;
@@ -331,6 +399,8 @@ namespace Playnite.DesktopApp.ViewModels
                 cookieHeartbeat.Start();
             }
 
+            // The tab could have been left, or the window minimized, while the engine was starting.
+            UpdateRest();
             await RefreshExtensionsAsync();
         }
 
@@ -513,6 +583,7 @@ namespace Playnite.DesktopApp.ViewModels
         {
             shown = true;
             SetMuted(false);
+            UpdateRest();
             try
             {
                 var core = GetCore();
@@ -539,6 +610,7 @@ namespace Playnite.DesktopApp.ViewModels
             SetMuted(true);
             cookieTimer.Stop();
             cookieHeartbeat.Stop();
+            UpdateRest();
             await PassSessionsFromEdgeAsync();
 
             // Signing in or entering the PIN of Family View are done here: the pages of the games should notice.
@@ -557,19 +629,107 @@ namespace Playnite.DesktopApp.ViewModels
             {
                 if (chromium?.IsBrowserInitialized == true)
                 {
-                    chromium.GetBrowserHost()?.SetAudioMuted(muted);
+                    chromium.GetBrowserHost()?.SetAudioMuted(AtrioInfo.BrowserMuted(muted));
                 }
 
                 var core = GetCore();
                 if (core != null)
                 {
-                    core.IsMuted = muted;
+                    MuteEdge(core, muted);
                 }
             }
             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
             {
                 logger.Debug(e, "Failed to mute the browser.");
             }
+        }
+
+        /// <summary>The only place that sets the sound of the engine of Edge.</summary>
+        private static void MuteEdge(CoreWebView2 core, bool muted)
+        {
+            core.IsMuted = AtrioInfo.BrowserMuted(muted);
+            if (AtrioInfo.IsBrowserKeptMuted)
+            {
+                // Read back from the engine: the test plays nothing before seeing this.
+                logger.Info($"Browser muted for the test: IsMuted = {core.IsMuted}");
+            }
+        }
+
+        private void WatchWindow()
+        {
+            var window = main.Window?.Window;
+            if (window == null || watchedWindow != null)
+            {
+                return;
+            }
+
+            watchedWindow = window;
+            window.StateChanged += (_, __) => UpdateRest();
+            window.IsVisibleChanged += (_, __) => UpdateRest();
+        }
+
+        /// <summary>
+        /// Called whenever what decides it changes: the tab, the window, the sound of the page, its downloads and where it is.
+        /// </summary>
+        private void UpdateRest()
+        {
+            var core = GetCore();
+            if (core == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var seen = shown && (watchedWindow == null || !LightWhilePlaying.IsWindowHidden(watchedWindow));
+                if (seen || downloads.Count > 0 || core.IsDocumentPlayingAudio)
+                {
+                    restTimer.Stop();
+
+                    // Showing the view resumes the page by itself; with the window still out of sight, it's asked to.
+                    edge.Visibility = Visibility.Visible;
+                    if (core.IsSuspended)
+                    {
+                        core.Resume();
+                    }
+                }
+                else
+                {
+                    // Minimizing the window leaves the view visible for WPF: hiding it is what tells the engine.
+                    edge.Visibility = Visibility.Hidden;
+                    if (!core.IsSuspended && !restTimer.IsEnabled)
+                    {
+                        restTimer.Start();
+                    }
+                }
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Debug(e, "Failed to rest the browser of Edge.");
+            }
+        }
+
+        private async Task SuspendPageAsync()
+        {
+            restTimer.Stop();
+            try
+            {
+                var core = GetCore();
+                if (core == null)
+                {
+                    return;
+                }
+
+                // False for a page the engine keeps running, such as one in a call: it goes on, not drawn.
+                logger.Debug($"Page of the browser suspended: {await core.TrySuspendAsync()}.");
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Debug(e, "The page of the browser did not suspend.");
+            }
+
+            // Seen again, or with sound or a download, while it was going to sleep.
+            UpdateRest();
         }
 
         /// <summary>For the bench: runs a script on the page and gives back what it returns, as JSON.</summary>
