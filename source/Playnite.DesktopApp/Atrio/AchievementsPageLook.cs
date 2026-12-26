@@ -106,6 +106,9 @@ namespace Playnite.DesktopApp.Atrio
 
             // With any theme: it is not about the look.
             PictureRetry.Watch(overview.GetType().Assembly);
+            // Hidden before it was created, like a page built ahead of time and stowed: the add-on starts it when
+            // it makes it, so it has to be stopped again while nobody sees it.
+            PageQuiet.Hold(overview);
 
             if (!(Window.GetWindow(overview) is Windows.MainWindow) || !ThemeWantsIt())
             {
