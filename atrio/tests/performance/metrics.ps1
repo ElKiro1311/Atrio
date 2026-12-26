@@ -8,7 +8,7 @@ $PhaseNames = @('open', 'walk', 'card_first', 'card_next', 'card_back', 'search'
 # The parts of the tabs scenario (-Scenario tabs), in order: from the library to each tab of the row and back,
 # four rounds. The first visit to a tab is its own figure (tab_<tab>_first); the returns to the library are
 # tab_lib_<tab>_r<round>. The tab slugs are the short names of Tiendas, Descargas, Deseos, Logros,
-# Estadísticas and Temas.
+# Estadísticas and Temas. After the rounds, two minutes quiet with every page kept: 'idle'.
 $TabSlugs = @('tiendas', 'descargas', 'deseos', 'logros', 'estadisticas', 'temas')
 $TabPhaseNames = @('open')
 foreach ($round in 1..4) {
@@ -17,6 +17,7 @@ foreach ($round in 1..4) {
         $TabPhaseNames += "tab_lib_${slug}_r$round"
     }
 }
+$TabPhaseNames += 'idle'
 
 # The marks where memory is reported, and the name it gets.
 $MemoryMarks = [ordered]@{ 'open' = 'open'; 'walk' = 'after_walk'; 'idle' = 'after_idle' }

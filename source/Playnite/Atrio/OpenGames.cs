@@ -54,6 +54,9 @@ namespace Playnite.Atrio
     {
         public const int CheckMilliseconds = 3000;
 
+        /// <summary>With no game open and the library unchanged, the watch only looks every this long.</summary>
+        public const int QuietMilliseconds = 12000;
+
         /// <summary>More games than this in one folder means it holds roms or a whole library, not a game.</summary>
         public const int MaxGamesPerFolder = 3;
 
@@ -66,6 +69,18 @@ namespace Playnite.Atrio
         private static System.Threading.Timer timer;
         private static int checking;
         private static volatile bool libraryChanged = true;
+
+        // Where each program lives, kept between rounds: asking again every round is what made the
+        // watch cost seconds of processor in two minutes of quiet. Keyed by program number and its
+        // start time together, because Windows reuses numbers. Only touched inside a round, and
+        // rounds never run at the same time (see `checking`).
+        private sealed class CachedPath
+        {
+            public long Started;
+            public string Path;
+        }
+
+        private static readonly Dictionary<int, CachedPath> pathCache = new Dictionary<int, CachedPath>();
 
         /// <summary>Raised on the interface thread when games are opened or closed.</summary>
         public static event EventHandler<OpenGamesChangedEventArgs> Changed;
@@ -161,6 +176,7 @@ namespace Playnite.Atrio
             var running = timer;
             timer = null;
             running?.Dispose();
+            pathCache.Clear();
             OpenGamesChangedEventArgs change;
             lock (sync)
             {
@@ -222,6 +238,7 @@ namespace Playnite.Atrio
 
         private static void Check()
         {
+            var rebuilt = libraryChanged;
             if (libraryChanged)
             {
                 libraryChanged = false;
@@ -253,6 +270,18 @@ namespace Playnite.Atrio
             }
 
             RaiseTick(now, now.Count == 0 ? 0 : GetForegroundProcessId(), elapsed);
+
+            // Quiet only slows down when nothing is open and the folders were already read: the
+            // next round is then a cheap look at a mostly known list of programs.
+            var period = now.Count > 0 || rebuilt ? CheckMilliseconds : QuietMilliseconds;
+            try
+            {
+                timer?.Change(period, period);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Stopped while this round was running.
+            }
         }
 
         /// <summary>The program of the window the person has in front, 0 when it can't be known.</summary>
@@ -428,18 +457,45 @@ namespace Playnite.Atrio
                 ToList();
         }
 
+        // The first two parts of a path: a program can only live in a folder of its own bucket.
+        private static string BucketOf(string path)
+        {
+            var from = path.StartsWith("\\\\", StringComparison.Ordinal) ? 2 : 0;
+            var first = path.IndexOf('\\', from);
+            if (first < 0)
+            {
+                return path;
+            }
+
+            var second = path.IndexOf('\\', first + 1);
+            return second < 0 ? path : path.Substring(0, second + 1);
+        }
+
         /// <summary>Which games have programs running, with the programs of each one.</summary>
         public static Dictionary<Guid, List<int>> Match(List<GameFolder> folders, IEnumerable<KeyValuePair<int, string>> processes)
         {
+            // Kept in the order they came (deepest first): a bucket only holds candidates for its own programs.
+            var byBucket = new Dictionary<string, List<GameFolder>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in folders)
+            {
+                var bucket = BucketOf(folder.Folder);
+                if (!byBucket.TryGetValue(bucket, out var bucketFolders))
+                {
+                    byBucket[bucket] = bucketFolders = new List<GameFolder>();
+                }
+
+                bucketFolders.Add(folder);
+            }
+
             var result = new Dictionary<Guid, List<int>>();
             foreach (var process in processes)
             {
-                if (process.Value.IsNullOrEmpty())
+                if (process.Value.IsNullOrEmpty() || !byBucket.TryGetValue(BucketOf(process.Value), out var candidates))
                 {
                     continue;
                 }
 
-                var folder = folders.FirstOrDefault(a => process.Value.StartsWith(a.Folder, StringComparison.OrdinalIgnoreCase));
+                var folder = candidates.FirstOrDefault(a => process.Value.StartsWith(a.Folder, StringComparison.OrdinalIgnoreCase));
                 if (folder == null)
                 {
                     continue;
@@ -494,17 +550,98 @@ namespace Playnite.Atrio
             return change;
         }
 
-        private static List<KeyValuePair<int, string>> ReadProcesses()
+        /// <summary>One program of the system snapshot: its number, when it started and whose session it is in.</summary>
+        internal struct ProcessSnapshotEntry
         {
-            var result = new List<KeyValuePair<int, string>>();
-            int session, own;
-            using (var current = Process.GetCurrentProcess())
+            public int Id;
+            public long Started;
+            public int Session;
+        }
+
+        // Field offsets of SYSTEM_PROCESS_INFORMATION (class 5) in a 32-bit program, as in winternl.h, with the
+        // start time inside the reserved area: asking Windows for every program at once, instead of asking each
+        // program when it started (which is what cost close to a second of processor in two minutes of quiet
+        // when many programs are open). One entry is at least this big, threads included after the fields.
+        private const int SnapshotMinEntry = 84;
+        private const int SnapshotCreatedOffset = 32;
+        private const int SnapshotIdOffset = 68;
+        private const int SnapshotSessionOffset = 80;
+
+        /// <summary>Walks a system snapshot buffer. A cut or broken entry ends the walk instead of failing it.</summary>
+        internal static List<ProcessSnapshotEntry> ParseProcessSnapshot(byte[] buffer, int length)
+        {
+            var result = new List<ProcessSnapshotEntry>();
+            if (buffer == null || length > buffer.Length)
             {
-                session = current.SessionId;
-                own = current.Id;
+                return result;
             }
 
-            var atrio = PlaynitePaths.ProgramPath?.TrimEnd('\\') + "\\";
+            var offset = 0;
+            while (offset + SnapshotMinEntry <= length)
+            {
+                result.Add(new ProcessSnapshotEntry
+                {
+                    Started = BitConverter.ToInt64(buffer, offset + SnapshotCreatedOffset),
+                    Id = BitConverter.ToInt32(buffer, offset + SnapshotIdOffset),
+                    Session = BitConverter.ToInt32(buffer, offset + SnapshotSessionOffset)
+                });
+
+                var next = BitConverter.ToUInt32(buffer, offset);
+                if (next < SnapshotMinEntry)
+                {
+                    break;
+                }
+
+                offset += (int)next;
+            }
+
+            return result;
+        }
+
+        // Every program of the session with when it started, or null when the snapshot couldn't be read and
+        // the caller should ask each program as before. A start of 0 means "unknown": read uncached.
+        private static List<KeyValuePair<int, long>> ReadProcessStarts(int session, int own)
+        {
+            try
+            {
+                var size = 256 * 1024;
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    var buffer = new byte[size];
+                    var status = NtQuerySystemInformation(5, buffer, size, out var needed);
+                    if (status == 0)
+                    {
+                        var entries = ParseProcessSnapshot(buffer, needed > 0 && needed <= size ? needed : size);
+                        if (entries.Count == 0)
+                        {
+                            return null;
+                        }
+
+                        return entries.
+                            Where(a => a.Id > 4 && a.Id != own && a.Session == session).
+                            Select(a => new KeyValuePair<int, long>(a.Id, a.Started)).
+                            ToList();
+                    }
+
+                    if (needed <= size)
+                    {
+                        return null;
+                    }
+
+                    size = needed + 64 * 1024;
+                }
+            }
+            catch
+            {
+                // Fall through to asking each program.
+            }
+
+            return null;
+        }
+
+        private static List<KeyValuePair<int, long>> ReadProcessStartsSlow(int session, int own)
+        {
+            var result = new List<KeyValuePair<int, long>>();
             foreach (var process in Process.GetProcesses())
             {
                 try
@@ -514,11 +651,18 @@ namespace Playnite.Atrio
                         continue;
                     }
 
-                    var path = GetProcessPath(process.Id);
-                    if (path != null && !path.StartsWith(atrio, StringComparison.OrdinalIgnoreCase) && !IsHelper(path))
+                    long started;
+                    try
                     {
-                        result.Add(new KeyValuePair<int, string>(process.Id, path));
+                        started = process.StartTime.ToFileTime();
                     }
+                    catch
+                    {
+                        // Windows won't say when it started: read the path as before, uncached.
+                        started = 0;
+                    }
+
+                    result.Add(new KeyValuePair<int, long>(process.Id, started));
                 }
                 catch
                 {
@@ -528,6 +672,53 @@ namespace Playnite.Atrio
                 {
                     process.Dispose();
                 }
+            }
+
+            return result;
+        }
+
+        private static List<KeyValuePair<int, string>> ReadProcesses()
+        {
+            var result = new List<KeyValuePair<int, string>>();
+            var seen = new HashSet<int>();
+            int session, own;
+            using (var current = Process.GetCurrentProcess())
+            {
+                session = current.SessionId;
+                own = current.Id;
+            }
+
+            var atrio = PlaynitePaths.ProgramPath?.TrimEnd('\\') + "\\";
+            foreach (var process in ReadProcessStarts(session, own) ?? ReadProcessStartsSlow(session, own))
+            {
+                seen.Add(process.Key);
+
+                // Known program, same start: the path read last round is still its path.
+                string path;
+                if (process.Value != 0 && pathCache.TryGetValue(process.Key, out var cached) && cached.Started == process.Value)
+                {
+                    path = cached.Path;
+                }
+                else
+                {
+                    path = GetProcessPath(process.Key);
+                    if (process.Value != 0)
+                    {
+                        pathCache[process.Key] = new CachedPath { Started = process.Value, Path = path };
+                    }
+                }
+
+                if (path != null && !path.StartsWith(atrio, StringComparison.OrdinalIgnoreCase) && !IsHelper(path))
+                {
+                    result.Add(new KeyValuePair<int, string>(process.Key, path));
+                }
+            }
+
+            // Programs that ended go out of the cache: their numbers will be reused by others.
+            var gone = pathCache.Keys.Where(a => !seen.Contains(a)).ToList();
+            foreach (var id in gone)
+            {
+                pathCache.Remove(id);
             }
 
             return result;
@@ -545,6 +736,9 @@ namespace Playnite.Atrio
         private const int SwRestore = 9;
 
         private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtQuerySystemInformation(int infoClass, byte[] buffer, int length, out int needed);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);

@@ -35,7 +35,9 @@ search by typing; filter; open a game again and change between list, grid and de
 wheel over all games; two minutes without touching anything.
 
 With `-Scenario tabs` the tour is only the row of tabs: from the library (`barra`, which the bench already knows)
-to Tiendas, Descargas, Deseos, Logros, Estadísticas and Temas, and back to Biblioteca, four rounds. Every change
+to Tiendas, Descargas, Deseos, Logros, Estadísticas and Temas, and back to Biblioteca, four rounds, and then the
+same quiet wait as the usual scenario (`-IdleSeconds`, marked `idle`): every page has been seen and is kept, so
+what still works with nobody touching anything shows there. Every change
 carries a mark — `tab_<tab>_first` for the first visit to a tab, `tab_<tab>_r<round>` for rounds two to four, and
 `tab_lib_<tab>_r<round>` for each return to the library — so the first visit is counted apart from the ones after.
 The warm-up does one round first. The usual scenario doesn't change, and `-SelfTest` checks the marks of both.

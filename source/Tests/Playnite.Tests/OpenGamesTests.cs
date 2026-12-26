@@ -112,6 +112,33 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void MatchDeepAndSiblingPathsTest()
+        {
+            var game = Guid.NewGuid();
+            var deep = Guid.NewGuid();
+            var folders = OpenGames.GetFolders(new[]
+            {
+                Game(game, @"D:\Game"),
+                Game(deep, @"E:\Library\Deep\Game")
+            }, shared);
+
+            var open = OpenGames.Match(folders, new[]
+            {
+                // Deep inside the game folder, and the folder itself at the root of the drive.
+                Process(20, @"E:\Library\Deep\Game\Bin\run.exe"),
+                Process(21, @"D:\Game\run.exe"),
+                // Same first parts, different folder: not the game.
+                Process(22, @"D:\GameTwo\run.exe"),
+                Process(23, @"E:\Library\Deep\Other\run.exe"),
+                Process(24, @"E:\run.exe")
+            });
+
+            CollectionAssert.AreEquivalent(new[] { 20 }, open[deep]);
+            CollectionAssert.AreEquivalent(new[] { 21 }, open[game]);
+            Assert.AreEqual(2, open.Count);
+        }
+
+        [Test]
         public void HelpersAreNotTheGameTest()
         {
             Assert.IsTrue(OpenGames.IsHelper(@"C:\GOG Games\Samorost 1\unins000.exe"));
@@ -139,6 +166,38 @@ namespace Playnite.Tests
             CollectionAssert.AreEqual(new[] { closed }, change.Closed);
             Assert.IsFalse(change.IsEmpty);
             Assert.IsTrue(OpenGames.Compare(new Dictionary<Guid, List<int>>(), new Dictionary<Guid, List<int>>()).IsEmpty);
+        }
+
+        [Test]
+        public void ProcessSnapshotTest()
+        {
+            // Two entries at the offsets of SYSTEM_PROCESS_INFORMATION in a 32-bit program: the second entry
+            // ends the walk, and a shorter length cuts it after the first.
+            var buffer = new byte[84 + 120];
+            void Entry(int at, uint next, long started, int id, int session)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes(next), 0, buffer, at, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(started), 0, buffer, at + 32, 8);
+                Buffer.BlockCopy(BitConverter.GetBytes(id), 0, buffer, at + 68, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(session), 0, buffer, at + 80, 4);
+            }
+
+            Entry(0, 120, 111, 4242, 1);
+            Entry(120, 0, 222, 777, 2);
+
+            var entries = OpenGames.ParseProcessSnapshot(buffer, buffer.Length);
+            Assert.AreEqual(2, entries.Count);
+            Assert.AreEqual(4242, entries[0].Id);
+            Assert.AreEqual(111, entries[0].Started);
+            Assert.AreEqual(1, entries[0].Session);
+            Assert.AreEqual(777, entries[1].Id);
+            Assert.AreEqual(222, entries[1].Started);
+            Assert.AreEqual(2, entries[1].Session);
+
+            Assert.AreEqual(1, OpenGames.ParseProcessSnapshot(buffer, 84).Count, "cut after the first entry");
+            Assert.AreEqual(0, OpenGames.ParseProcessSnapshot(buffer, 40).Count, "too short for one entry");
+            Assert.AreEqual(0, OpenGames.ParseProcessSnapshot(null, 0).Count);
+            Assert.AreEqual(0, OpenGames.ParseProcessSnapshot(buffer, buffer.Length + 1).Count, "length beyond the buffer");
         }
 
         [Test]

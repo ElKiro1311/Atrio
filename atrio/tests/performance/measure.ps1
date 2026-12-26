@@ -132,6 +132,9 @@ function Get-Scenario([string]$Kind, [int]$Idle = $IdleSeconds) {
                 Add-Step 'espera 600' "tab_lib_$($tab[1])_r$round"
             }
         }
+        # Quiet, with every page seen once and kept: what still works when nobody touches anything.
+        Add-Step "espera $($Idle * 1000)"
+        Add-Step 'espera 2000' 'idle'
     }
     elseif ($Kind -ne 'start') {
         # Writes down how many games are listed.
