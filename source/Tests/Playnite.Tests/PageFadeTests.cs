@@ -39,6 +39,22 @@ namespace Playnite.Tests
             }
         }
 
+        private Func<bool> animations;
+
+        // Also on a Windows with its animations off.
+        [SetUp]
+        public void SetUp()
+        {
+            animations = PageFade.Animates;
+            PageFade.Animates = () => true;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            PageFade.Animates = animations;
+        }
+
         // The content control of the window, laid out without any window.
         private static ContentControl Host()
         {

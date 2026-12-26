@@ -12,7 +12,9 @@ namespace Playnite.Atrio
     /// from before it goes on screen and <see cref="Play"/> starts the fade after its layout, outside of the pass
     /// that draws it for the first time. Started inside that pass, the clock of the animation would run while a
     /// heavy page is still being placed, and the page would show up all at once. While the fade runs, the frames
-    /// follow the pace of the screen; when it ends, the page is left with no animation and no transform.
+    /// follow the pace of the screen; when it ends, the page is left with no animation and no transform. What was on
+    /// screen may stay under it meanwhile (<see cref="Cover"/>), so that no frame is left without a page. With the
+    /// animations of Windows off nothing fades.
     /// </summary>
     public static class PageFade
     {
@@ -28,10 +30,16 @@ namespace Playnite.Atrio
             public int Generation;
             public TranslateTransform Raise;
             public bool Fading;
+            // What stays on screen under the page while it shows up, and who is told when it isn't needed anymore.
+            public UIElement Under;
+            public Action Done;
         }
 
         private static readonly ConditionalWeakTable<FrameworkElement, State> states =
             new ConditionalWeakTable<FrameworkElement, State>();
+
+        /// <summary>The animations of Windows, for tests.</summary>
+        public static Func<bool> Animates { get; set; } = () => SystemParameters.ClientAreaAnimation;
 
         /// <summary>Holds the page invisible and a few pixels low, from before it is put on screen.</summary>
         public static void Prepare(FrameworkElement view)
@@ -41,14 +49,55 @@ namespace Playnite.Atrio
                 return;
             }
 
+            if (!Animates())
+            {
+                Finish(view);
+                return;
+            }
+
             var state = states.GetOrCreateValue(view);
             state.Generation++;
             StopAnimations(view, state);
+            Release(state);
             state.Raise = new TranslateTransform(0, Offset);
 
             // Current values leave the styles and bindings of the page alone: invalidating brings them back.
             view.SetCurrentValue(UIElement.OpacityProperty, 0d);
             view.SetCurrentValue(UIElement.RenderTransformProperty, state.Raise);
+        }
+
+        /// <summary>Whether the page is prepared and has not begun to show up.</summary>
+        public static bool IsHeld(FrameworkElement view)
+        {
+            return view != null && states.TryGetValue(view, out var state) && state.Raise != null && !state.Fading;
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="under"/>, what is on screen now, below a prepared page until that one has shown up:
+        /// it goes out as the page comes in. <paramref name="done"/> is called once, when it isn't needed anymore.
+        /// </summary>
+        public static void Cover(FrameworkElement view, UIElement under, Action done)
+        {
+            if (view == null || !states.TryGetValue(view, out var state) || state.Raise == null)
+            {
+                done();
+                return;
+            }
+
+            Release(state);
+            state.Under = under;
+            state.Done = done;
+        }
+
+        /// <summary>Shows the page whole at once, ending its wait or its fade.</summary>
+        public static void Finish(FrameworkElement view)
+        {
+            if (view != null && states.TryGetValue(view, out var state) && state.Raise != null)
+            {
+                // The start or the end that may still be on its way is not for this page anymore.
+                state.Generation++;
+                Finish(view, state, state.Generation);
+            }
         }
 
         /// <summary>Starts the fade of a prepared page as soon as it has been placed and laid out.</summary>
@@ -128,6 +177,8 @@ namespace Playnite.Atrio
             fade.Completed += (_, __) => Finish(view, state, generation);
             view.BeginAnimation(UIElement.OpacityProperty, fade);
             state.Raise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Offset, 0, duration) { EasingFunction = ease });
+            // The same curve the other way round: the two add up to a whole page all along.
+            state.Under?.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0, duration) { EasingFunction = ease });
         }
 
         private static void Finish(FrameworkElement view, State state, int generation)
@@ -142,6 +193,18 @@ namespace Playnite.Atrio
             state.Raise = null;
             view.InvalidateProperty(UIElement.OpacityProperty);
             view.InvalidateProperty(UIElement.RenderTransformProperty);
+            Release(state);
+        }
+
+        private static void Release(State state)
+        {
+            var under = state.Under;
+            var done = state.Done;
+            state.Under = null;
+            state.Done = null;
+            // Taken off the screen first, and only then left without its fade.
+            done?.Invoke();
+            under?.BeginAnimation(UIElement.OpacityProperty, null);
         }
 
         private static void StopAnimations(FrameworkElement view, State state)

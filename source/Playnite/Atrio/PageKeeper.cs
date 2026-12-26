@@ -11,7 +11,8 @@ namespace Playnite.Atrio
     /// Shows one page of the row of tabs at a time. A page marked with <see cref="KeepProperty"/> stays mounted when
     /// the user leaves it, hidden and with its layout suspended, so that coming back doesn't mount, measure and draw
     /// all of it again. While away it is not laid out or drawn, like a page that was taken off the window. The other
-    /// pages are taken off when left.
+    /// pages are taken off when left. A page that fades in (see <see cref="PageFade"/>) does it over the kept one that
+    /// was there, which is left once the new one covers it.
     /// </summary>
     public class PageKeeper : Grid
     {
@@ -40,11 +41,16 @@ namespace Playnite.Atrio
         public static readonly RoutedEvent ReturnedEvent = EventManager.RegisterRoutedEvent(
             "Returned", RoutingStrategy.Direct, typeof(RoutedEventHandler), typeof(PageKeeper));
 
-        /// <summary>Raised on a kept page each time it is about to be hidden, while it is still on screen.</summary>
+        /// <summary>
+        /// Raised on a kept page each time it is about to be hidden, while it is still on screen: at once, or when the
+        /// page fading in over it has covered it.
+        /// </summary>
         public static readonly RoutedEvent LeavingEvent = EventManager.RegisterRoutedEvent(
             "Leaving", RoutingStrategy.Direct, typeof(RoutedEventHandler), typeof(PageKeeper));
 
         private Slot current;
+        // The page before it, still on screen under it while it fades in.
+        private Slot covered;
 
         public FrameworkElement Page
         {
@@ -95,7 +101,29 @@ namespace Playnite.Atrio
                 return;
             }
 
-            Leave();
+            Settle();
+            if (current != null && current.Child == page)
+            {
+                // Asked back before the page that was to take its place got to be seen: it never left the screen.
+                PageFade.Finish(page);
+                return;
+            }
+
+            var old = current;
+            current = null;
+            // Only a kept page stays under the new one. The one of the browser isn't kept: it is a window of its own
+            // inside the page, and would stay on top.
+            var cover = old?.Child is FrameworkElement left && GetKeep(left) && PageFade.IsHeld(page);
+            if (!cover)
+            {
+                Leave(old);
+                // Fading in from nothing would leave the screen empty: after a page it can't fade over, it shows at once.
+                if (old != null)
+                {
+                    PageFade.Finish(page);
+                }
+            }
+
             if (page == null)
             {
                 return;
@@ -114,17 +142,61 @@ namespace Playnite.Atrio
                 current = new Slot { Child = page };
                 Children.Add(current);
             }
+
+            SetZIndex(current, 1);
+            if (cover)
+            {
+                covered = old;
+                SetZIndex(old, 0);
+                old.IsHitTestVisible = false;
+                ClosePopups(old);
+                PageFade.Cover(page, old, () => Uncover(old));
+            }
         }
 
-        private void Leave()
+        // Ends the fade under way, so that only one page is on screen: the one the user is looking at.
+        private void Settle()
         {
-            var slot = current;
-            current = null;
+            if (covered == null)
+            {
+                return;
+            }
+
+            var page = current.Child as FrameworkElement;
+            if (PageFade.IsHeld(page))
+            {
+                // The new one hasn't been seen: the one under it is still the page on screen.
+                var unseen = current;
+                current = covered;
+                covered = null;
+                current.IsHitTestVisible = true;
+                SetZIndex(current, 1);
+                PageFade.Finish(page);
+                Leave(unseen);
+            }
+            else
+            {
+                PageFade.Finish(page);
+            }
+        }
+
+        private void Uncover(Slot slot)
+        {
+            if (covered == slot)
+            {
+                covered = null;
+                Leave(slot);
+            }
+        }
+
+        private void Leave(Slot slot)
+        {
             if (slot == null)
             {
                 return;
             }
 
+            slot.IsHitTestVisible = true;
             if (CanKeep && slot.Child is FrameworkElement page && GetKeep(page))
             {
                 // A popup is a window of its own: hiding the page would leave it open on top of the next one.
