@@ -557,25 +557,6 @@ namespace Playnite.DesktopApp.ViewModels
             Refresh();
         }
 
-        private List<EmulatorCard> GetEmulators()
-        {
-            var counts = StoreFilterViewModel.GetEmulatorCounts(main.Database);
-            var culture = Localization.ApplicationLanguageCultureInfo;
-            return main.Database.Emulators.OrderBy(a => a.Name).Select(a =>
-            {
-                counts.TryGetValue(a, out var games);
-                return new EmulatorCard
-                {
-                    Emulator = a,
-                    Name = a.Name,
-                    Icon = EmulatorStores.GetIcon(a.Name),
-                    GamesText = games.ToString("N0", culture),
-                    FolderText = a.InstallDir,
-                    CardBrush = EmulatorStores.GetCardBrush(a.Name)
-                };
-            }).ToList();
-        }
-
         private void Enable(StoreCard card)
         {
             if (card?.AddonId == null)
