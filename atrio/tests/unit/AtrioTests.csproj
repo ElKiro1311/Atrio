@@ -21,6 +21,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\LinkBrowsersTests.cs" Link="LinkBrowsersTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\GameCollectionsTests.cs" Link="GameCollectionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\AtrioUpdatesTests.cs" Link="AtrioUpdatesTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\AtrioOfflineTests.cs" Link="AtrioOfflineTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\UpdateInstallerTests.cs" Link="UpdateInstallerTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\HeroLayoutTests.cs" Link="HeroLayoutTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\MemoryCacheTests.cs" Link="MemoryCacheTests.cs" />
@@ -75,6 +76,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ThumbnailCacheTests.cs" Link="ThumbnailCacheTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Configuration" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <PackageReference Include="NUnit" Version="3.13.2" />

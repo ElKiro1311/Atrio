@@ -161,6 +161,67 @@ namespace Playnite.Atrio
 #endif
         }
 
+        /// <summary>Test builds only: true when ATRIO_SIN_RED asks this copy to stay off the network.</summary>
+        public static bool OfflineOnly => GetTestSetting("ATRIO_SIN_RED") != null;
+
+        /// <summary>
+        /// Test builds only: ATRIO_SIN_RED=1 keeps the copy from going out to the network. Addresses on this
+        /// computer (loopback) still answer, which is how the tests serve what they need.
+        /// </summary>
+        public static bool NetworkIsBlocked(string url)
+        {
+            if (!OfflineOnly)
+            {
+                return false;
+            }
+
+            Uri address;
+            return !Uri.TryCreate(url, UriKind.Absolute, out address) || !address.IsLoopback;
+        }
+
+        /// <summary>
+        /// Switches for the Chromium engines (CEF and WebView2) that keep a test copy off the network: no
+        /// background requests and a proxy that goes to a closed port on this computer, while loopback still
+        /// goes straight to the local address, names under .localhost too (the fake stores of the tests use
+        /// them). Empty when ATRIO_SIN_RED is not set (and always on a published build, where GetTestSetting
+        /// is null).
+        /// </summary>
+        public static Dictionary<string, string> OfflineChromiumArguments()
+        {
+            var arguments = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!OfflineOnly)
+            {
+                return arguments;
+            }
+
+            arguments["disable-background-networking"] = "1";
+            arguments["disable-component-update"] = "1";
+            arguments["disable-domain-reliability"] = "1";
+            arguments["disable-client-side-phishing-detection"] = "1";
+            arguments["disable-sync"] = "1";
+            arguments["disable-default-apps"] = "1";
+            arguments["no-first-run"] = "1";
+            arguments["no-pings"] = "1";
+            arguments["proxy-server"] = "http://127.0.0.1:9";
+            // Chromium already leaves loopback out of a proxy on its own; the three spellings are named all the same.
+            arguments["proxy-bypass-list"] = "127.0.0.1;localhost;[::1]";
+            arguments["host-resolver-rules"] = "MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE ::1";
+            return arguments;
+        }
+
+        /// <summary>The offline switches as a command line for WebView2, empty when not offline.</summary>
+        public static string OfflineBrowserArguments()
+        {
+            var parts = new List<string>();
+            foreach (var argument in OfflineChromiumArguments())
+            {
+                var value = argument.Value;
+                parts.Add(value.Contains(" ") ? $"--{argument.Key}=\"{value}\"" : $"--{argument.Key}={value}");
+            }
+
+            return string.Join(" ", parts);
+        }
+
         public static bool IsTestRun => !string.IsNullOrEmpty(GetTestSetting("ATRIO_CAPTURA"));
 
         /// <summary>A test build can keep the browser muted whatever its tab says, to play audio nobody hears.</summary>

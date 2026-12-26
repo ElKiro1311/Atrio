@@ -38,6 +38,21 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy app failed ($LASTEXITCODE)" }
 & robocopy.exe $Data $dataCopy /MIR /MT:2 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XJ | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy data failed ($LASTEXITCODE)" }
 
+# The achievements add-on plays sounds through its helper. The test copy must stay silent: take the helper out of
+# the copy only, keeping it in the package (checked here, so the package test still proves it travels).
+$helperRelative = 'Extensions\PlayniteAchievements\PlayniteAchievementsHelper.exe'
+$helperPackage = Join-Path $App $helperRelative
+$helperCopy = Join-Path $appCopy $helperRelative
+if (-not (Test-Path $helperPackage)) {
+    Fail "the package under test does not carry the achievements sound helper ($helperRelative)"
+}
+else {
+    if (Test-Path $helperCopy) { Remove-Item $helperCopy -Force }
+    # With the helper still there nothing is opened: the test must not make a sound.
+    if (Test-Path $helperCopy) { Fail "could not take the sound helper out of the test copy: $helperCopy"; exit 1 }
+    else { Pass "package carries the achievements sound helper ($helperRelative); taken out of the test copy" }
+}
+
 # The data can name its library by a full path outside the copy: point it at the copy's library.
 $config = Join-Path $dataCopy 'config.json'
 if (Test-Path $config) {

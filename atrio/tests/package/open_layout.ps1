@@ -42,6 +42,22 @@ Write-Output "copying $App ..."
 New-Item -ItemType Directory -Force $appCopy | Out-Null
 Copy-Item (Join-Path $App '*') $appCopy -Recurse -Force
 
+# The achievements add-on plays sounds through its helper. The test copy must stay silent: take the helper out of
+# the copy only, keeping it in the package (checked here, so the package test still proves it travels).
+$helperRelative = 'Extensions\PlayniteAchievements\PlayniteAchievementsHelper.exe'
+$helperPackage = Join-Path $App $helperRelative
+$helperCopy = Join-Path $appCopy $helperRelative
+if (-not (Test-Path $helperPackage)) {
+    Fail "the package under test does not carry the achievements sound helper ($helperRelative)"
+}
+else {
+    $helperAside = Join-Path $work 'PlayniteAchievementsHelper.exe.taken-out'
+    if (Test-Path $helperCopy) { Move-Item $helperCopy $helperAside -Force }
+    # With the helper still there nothing is opened: the test must not make a sound.
+    if (Test-Path $helperCopy) { Fail "could not take the sound helper out of the test copy: $helperCopy"; exit 1 }
+    else { Pass "package carries the achievements sound helper ($helperRelative); taken out of the test copy" }
+}
+
 $env:TEMP = Join-Path $work 'tmp'
 $env:TMP = $env:TEMP
 $env:ATRIO_SIN_RED = '1'
@@ -49,10 +65,16 @@ $env:ATRIO_SIN_TIENDA = '1'
 $env:ATRIO_IMPORTAR = 'no'
 $env:ATRIO_CAPTURA = $captures
 Remove-Item env:ATRIO_RELEASES_URL -ErrorAction SilentlyContinue
+# The fullscreen program opens the sound through SDL when it starts, for its music and its navigation sounds. With
+# the dummy driver it opens no sound session at all (SDL2 and SDL3 name the variable differently).
+$env:SDL_AUDIODRIVER = 'dummy'
+$env:SDL_AUDIO_DRIVER = 'dummy'
 
 # Seeded settings: first run is already done, database inside the copy, no wizard on the real screen.
 [IO.File]::WriteAllText((Join-Path $appCopy 'config.json'),
     '{"FirstTimeWizardComplete":true,"DatabasePath":"{PlayniteDir}\\library","Language":"es_ES","DisabledPlugins":[]}')
+# And its volumes at zero, so that nothing is heard even if a sound session is opened.
+[IO.File]::WriteAllText((Join-Path $appCopy 'fullscreenConfig.json'), '{"InterfaceVolume":0,"BackgroundVolume":0}')
 [IO.File]::WriteAllText($page, '<html><body><h1>atrio-pagina-local</h1><p>contenido local</p></body></html>')
 # The Atrio browser only opens web addresses (http/https) inside the app; a file:// link would go to the system
 # browser. Serve the page on loopback instead: local, and no network beyond this machine.
@@ -160,6 +182,24 @@ function Wait-Hidden($run, [int]$deadlineSeconds) {
         try { $run.Process.WaitForExit(20000) | Out-Null } catch { }
     }
     if (Test-Path $run.Log) { Get-Content $run.Log }
+    if ((Test-Path $run.Log) -and (Get-Content $run.Log -Raw) -match 'process (\d+) on the desktop') {
+        Wait-Gone ([int]$Matches[1])
+    }
+}
+
+# A closed program can take minutes to be gone on a busy computer: Windows has already given it its exit code
+# (Wait-Process returns at once) and still lists it. Until it is off the list, the next Atrio of the copy can not read
+# its folder, takes it for another instance of itself and shuts down. So what this test opened is waited for.
+function Wait-Gone([int[]]$ids) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $left = @(Get-Process -Id $ids -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessName -eq 'Atrio' -or $_.ProcessName -eq 'Atrio.Fullscreen' })
+        if ($left.Count -gt 0) { Start-Sleep -Seconds 1 }
+    } while ($left.Count -gt 0 -and $watch.Elapsed.TotalSeconds -lt 180)
+    if ($watch.Elapsed.TotalSeconds -ge 1) {
+        Write-Output ('waited {0:N0} s for process {1} to be gone; still listed: {2}' -f $watch.Elapsed.TotalSeconds, ($ids -join ', '), $left.Count)
+    }
 }
 
 function Read-Log([string]$path) {
@@ -175,14 +215,17 @@ function Find-AtrioLog {
 }
 
 function Stop-MyProcesses {
+    $closed = @()
     Get-Process Atrio* -ErrorAction SilentlyContinue | ForEach-Object {
         $path = $null
         try { $path = $_.Path } catch { }
         if ($path -and $path.StartsWith($appCopy, [StringComparison]::OrdinalIgnoreCase)) {
             Write-Output "closing leftover process $($_.Id) ($path)"
             Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+            $closed += $_.Id
         }
     }
+    if ($closed.Count -gt 0) { Wait-Gone $closed }
 }
 
 try {
@@ -331,6 +374,20 @@ finally {
 }
 
 if ($failures.Count -gt 0) {
+    # Keep what explains the failure in the work folder: the program log and the bench script log, beside the
+    # captures. The logging folder inside the copy goes away with it.
+    $keptAtrio = Join-Path $work 'atrio.log'
+    $keptGuion = Join-Path $work 'guion.log'
+    $atrioLogPath = Find-AtrioLog
+    if (Test-Path $atrioLogPath) {
+        Copy-Item $atrioLogPath $keptAtrio -Force -ErrorAction SilentlyContinue
+    }
+    $guionLogPath = Join-Path $captures 'guion.log'
+    if (Test-Path $guionLogPath) {
+        Copy-Item $guionLogPath $keptGuion -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $keptAtrio) { Write-Output "atrio.log kept at $keptAtrio" }
+    if (Test-Path $keptGuion) { Write-Output "guion.log kept at $keptGuion" }
     Write-Output "FAILED: $($failures.Count) problem(s); work folder kept at $work"
     if (-not $KeepWork) {
         # Keep the evidence folders on failure, drop the big copy of the program.

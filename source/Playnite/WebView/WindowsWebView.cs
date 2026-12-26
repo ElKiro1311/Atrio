@@ -156,8 +156,15 @@ namespace Playnite.WebView
         private static CoreWebView2EnvironmentOptions CreateOptions()
         {
             var arguments = "--disable-gpu --disable-gpu-compositing --disk-cache-size=" + Playnite.Atrio.BrowserCaches.EdgePageCacheBytes;
+            var offlineArguments = Playnite.Atrio.AtrioInfo.OfflineBrowserArguments();
+            if (!string.IsNullOrEmpty(offlineArguments))
+            {
+                arguments += " " + offlineArguments;
+            }
+
             // In test builds (AtrioInfo.GetTestSetting is null otherwise) the bench adds the arguments that keep
-            // the browser on the fake store of the tests: they never reach a published build.
+            // the browser on the fake store of the tests: they never reach a published build. They go last: of a
+            // switch given twice Chromium takes the last one, so what a test asks for wins over the offline ones.
             var testArguments = Playnite.Atrio.AtrioInfo.GetTestSetting("ATRIO_WV2_ARGS");
             if (!string.IsNullOrEmpty(testArguments))
             {

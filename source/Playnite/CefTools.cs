@@ -1,5 +1,6 @@
 ﻿using CefSharp;
 using CefSharp.Wpf;
+using Playnite.Atrio;
 using Playnite.Common;
 using Playnite.SDK;
 using Playnite.Settings;
@@ -41,6 +42,12 @@ namespace Playnite
             // This however breaks webviews in case Playnite is started as admin.
             // This in unsafe, but we already warn users to not run Playnite as admin with explicit dialog on startup...
             settings.CefCommandLineArgs.Add("do-not-de-elevate");
+
+            // Test builds with ATRIO_SIN_RED=1: keep this browser off the network too (loopback still works).
+            foreach (var argument in AtrioInfo.OfflineChromiumArguments())
+            {
+                settings.CefCommandLineArgs[argument.Key] = argument.Value;
+            }
 
             settings.CachePath = PlaynitePaths.BrowserCachePath;
             settings.PersistSessionCookies = true;

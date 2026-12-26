@@ -172,7 +172,7 @@ def start_hidden(exe, seconds, env, final_wait=0):
 
 def own_processes():
     """[(pid, path)] of the processes started from this run's own program folder."""
-    script = ("Get-Process Atrio* -ErrorAction SilentlyContinue | ForEach-Object { try { "
+    script = ("Get-Process Atrio*,PlayniteAchievementsHelper -ErrorAction SilentlyContinue | ForEach-Object { try { "
               "\"$($_.Id)`t$($_.Path)\" } catch { } }")
     out = subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True, text=True).stdout
     return [line.split('\t') for line in out.splitlines()
@@ -188,6 +188,62 @@ def close_own_processes():
             print('closing leftover process:', pid, path)
             subprocess.run(['taskkill', '/PID', pid, '/F'], capture_output=True)
         time.sleep(2)
+
+
+# The achievements add-on plays sounds through its helper. The test copy stays silent: the helper is taken out of
+# the copy only, never out of the package. Each copy taken out is kept aside so the file checks can put back the
+# one the updater really installed (never one copied from the package under test).
+HELPER_RELATIVE = os.path.join('Extensions', 'PlayniteAchievements', 'PlayniteAchievementsHelper.exe')
+MUTED_HELPER_DIR = os.path.join(WORK, 'muted-helper')
+mute_lock = threading.Lock()
+mute_counter = 0
+
+
+def mute_helper(folder):
+    global mute_counter
+    source = os.path.join(folder, HELPER_RELATIVE)
+    if not os.path.isfile(source):
+        return
+    with mute_lock:
+        mute_counter += 1
+        index = mute_counter
+    destination_dir = os.path.join(MUTED_HELPER_DIR, str(index))
+    try:
+        os.makedirs(destination_dir, exist_ok=True)
+        shutil.move(source, os.path.join(destination_dir, os.path.basename(HELPER_RELATIVE)))
+    except (OSError, shutil.Error):
+        pass
+
+
+def mute_helper_until_stop(folder, stop):
+    while not stop.is_set():
+        mute_helper(folder)
+        stop.wait(0.05)
+
+
+def restore_last_muted_helper(folder):
+    """Puts back the last helper taken out of the copy (the one the updater installed, if it did)."""
+    destination = os.path.join(folder, HELPER_RELATIVE)
+    if os.path.isfile(destination):
+        # Written after the last sweep: it is the newest one, keep it where it is.
+        return destination
+    if not os.path.isdir(MUTED_HELPER_DIR):
+        return None
+    candidates = []
+    for name in os.listdir(MUTED_HELPER_DIR):
+        path = os.path.join(MUTED_HELPER_DIR, name, os.path.basename(HELPER_RELATIVE))
+        if os.path.isfile(path):
+            try:
+                order = int(name)
+            except ValueError:
+                order = 0
+            candidates.append((order, path))
+    if not candidates:
+        return None
+    source = max(candidates)[1]
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.move(source, destination)
+    return destination
 
 
 def make_package_zip(server_dir):
@@ -259,6 +315,8 @@ def main(argv=None):
     if not os.path.isfile(os.path.join(NEW, 'Atrio.exe')) or not os.path.isdir(os.path.join(NEW, 'lib')):
         print(f'FAIL: the folder under test is not built: {NEW} (build it first, e.g. build.ps1 -Bench)')
         return 1
+    if not os.path.isfile(os.path.join(NEW, HELPER_RELATIVE)):
+        fail(f'the package under test does not carry the achievements sound helper ({HELPER_RELATIVE})')
 
     old_updater = sha256(os.path.join(OLD, 'Atrio.Updater.exe'))
     new_updater = sha256(os.path.join(NEW, 'Atrio.Updater.exe'))
@@ -271,6 +329,10 @@ def main(argv=None):
     tmp = os.path.join(WORK, 'tmp')
     shutil.copytree(OLD, APP)
     seed_user_data()
+    mute_helper(APP)
+    mute_stop = threading.Event()
+    mute_thread = threading.Thread(target=mute_helper_until_stop, args=(APP, mute_stop), daemon=True)
+    mute_thread.start()
 
     # A first start of the published version as it is, which creates the user's library and settings.
     print(f'--- first start of the published {OLD_LABEL} ---')
@@ -371,8 +433,13 @@ def main(argv=None):
         print('the hidden-desktop run did not end in time')
         p.kill()
     finally:
+        mute_stop.set()
+        mute_thread.join(1)
         close_own_processes()
         server.shutdown()
+        # Put back the last helper the copy had (the updater's new one, if it wrote it) for the file checks.
+        restored = restore_last_muted_helper(APP)
+        print('helper put back for the file checks:', restored or '(none)')
     log = gui_log()
     for line in log.splitlines():
         if 'complementos:' not in line:

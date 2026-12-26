@@ -39,8 +39,15 @@ namespace Playnite.Atrio
             var temp = CachePath + ".tmp";
             try
             {
+                var url = PlayniteSettings.GetAppConfigValue("AddonDatabaseUrl");
+                if (AtrioInfo.NetworkIsBlocked(url))
+                {
+                    logger.Info("ATRIO_SIN_RED is set: not refreshing the add-on database.");
+                    return;
+                }
+
                 FileSystem.PrepareSaveFile(temp);
-                HttpDownloader.DownloadFile(PlayniteSettings.GetAppConfigValue("AddonDatabaseUrl"), temp);
+                HttpDownloader.DownloadFile(url, temp);
 
                 // A cut download must not replace a good copy.
                 using (ZipFile.OpenRead(temp))
@@ -104,6 +111,16 @@ namespace Playnite.Atrio
         {
             lock (sync)
             {
+                if (AtrioInfo.NetworkIsBlocked(PlayniteSettings.GetAppConfigValue("AddonDatabaseUrl")))
+                {
+                    if (!File.Exists(CachePath))
+                    {
+                        return new List<AddonManifest>();
+                    }
+
+                    return addons ?? (addons = Read());
+                }
+
                 var canRetry = DateTime.UtcNow - lastRefreshAttempt > retryDelay;
                 if (!IsCacheFresh() && (canRetry || !File.Exists(CachePath)))
                 {
@@ -143,6 +160,12 @@ namespace Playnite.Atrio
             }
 
             // Some manifests are indented with tabs, which YAML doesn't allow.
+            if (AtrioInfo.NetworkIsBlocked(addon.InstallerManifestUrl))
+            {
+                logger.Info($"ATRIO_SIN_RED is set: not downloading the installer manifest of {addonId}.");
+                return new AddonInstallerManifest();
+            }
+
             var text = HttpDownloader.DownloadString(addon.InstallerManifestUrl).TrimStart('﻿');
             text = Regex.Replace(text, @"^\t+", a => new string(' ', a.Length * 2), RegexOptions.Multiline);
             return Serialization.FromYaml<AddonInstallerManifest>(text);
@@ -161,7 +184,15 @@ namespace Playnite.Atrio
                 blocklistLoaded = DateTime.UtcNow;
                 try
                 {
-                    blocklist = HttpDownloader.DownloadString(PlayniteSettings.GetAppConfigValue("AddonBlocklistUrl")).
+                    var url = PlayniteSettings.GetAppConfigValue("AddonBlocklistUrl");
+                    if (AtrioInfo.NetworkIsBlocked(url))
+                    {
+                        logger.Info("ATRIO_SIN_RED is set: not downloading the add-on blocklist.");
+                        blocklist = new string[0];
+                        return blocklist;
+                    }
+
+                    blocklist = HttpDownloader.DownloadString(url).
                         Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).
                         Select(a => a.Trim()).
                         Where(a => a.Length > 0 && !a.StartsWith("#", StringComparison.Ordinal)).

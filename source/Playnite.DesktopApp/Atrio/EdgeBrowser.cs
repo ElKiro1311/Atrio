@@ -69,10 +69,17 @@ namespace Playnite.DesktopApp.Atrio
             BrowserCaches.Clean(Path.Combine(folder, "EBWebView", "Default"), DateTime.UtcNow);
             CoreWebView2EnvironmentOptions options(bool extensions)
             {
+                var browserArguments = "--disk-cache-size=" + BrowserCaches.EdgePageCacheBytes;
+                var offlineArguments = AtrioInfo.OfflineBrowserArguments();
+                if (!string.IsNullOrEmpty(offlineArguments))
+                {
+                    browserArguments += " " + offlineArguments;
+                }
+
                 var created = new CoreWebView2EnvironmentOptions
                 {
                     AreBrowserExtensionsEnabled = extensions,
-                    AdditionalBrowserArguments = "--disk-cache-size=" + BrowserCaches.EdgePageCacheBytes
+                    AdditionalBrowserArguments = browserArguments
                 };
                 if (acceptLanguage != null)
                 {

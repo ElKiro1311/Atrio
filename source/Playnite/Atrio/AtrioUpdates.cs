@@ -164,6 +164,12 @@ namespace Playnite.Atrio
         /// <summary>The same question for anybody: no account or login of the person using Atrio takes part in this.</summary>
         public static List<AtrioRelease> GetReleases()
         {
+            if (AtrioInfo.NetworkIsBlocked(ReleasesUrl))
+            {
+                logger.Info("ATRIO_SIN_RED is set: not asking for the published versions.");
+                return new List<AtrioRelease>();
+            }
+
             using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
             using (var handler = new HttpClientHandler())
             using (var client = CreateClient(handler))

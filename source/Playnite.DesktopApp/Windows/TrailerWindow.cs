@@ -136,7 +136,14 @@ namespace Playnite.DesktopApp.Windows
 
         private async System.Threading.Tasks.Task StartAsync()
         {
-            var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var arguments = "--autoplay-policy=no-user-gesture-required";
+            var offlineArguments = Playnite.Atrio.AtrioInfo.OfflineBrowserArguments();
+            if (!string.IsNullOrEmpty(offlineArguments))
+            {
+                arguments += " " + offlineArguments;
+            }
+
+            var options = new CoreWebView2EnvironmentOptions(arguments);
             var folder = Path.Combine(PlaynitePaths.ConfigRootPath, "cache", "webview2");
             var environment = await CoreWebView2Environment.CreateAsync(null, folder, options);
             await view.EnsureCoreWebView2Async(environment);
