@@ -65,6 +65,8 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PageSwitchTests.cs" Link="PageSwitchTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\KeptPageTests.cs" Link="KeptPageTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PagePreloaderTests.cs" Link="PagePreloaderTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\AchievementsSnapshotTests.cs" Link="AchievementsSnapshotTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\SnapshotPageSwapTests.cs" Link="SnapshotPageSwapTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PageQuietTests.cs" Link="PageQuietTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PictureRetryTests.cs" Link="PictureRetryTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\WindowsBrowserTests.cs" Link="WindowsBrowserTests.cs" />

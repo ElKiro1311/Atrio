@@ -1356,6 +1356,8 @@ namespace Playnite.DesktopApp.ViewModels
             GamesStats?.Dispose();
             achievementsPreloader?.Dispose();
             achievementsPage?.Dispose();
+            achievementsSwap?.Dispose();
+            achievementsCaptureTimer?.Stop();
             AppSettings.FilterSettings.PropertyChanged -= FilterSettings_PropertyChanged;
             Window.Window.LocationChanged -= Window_LocationChanged;
         }

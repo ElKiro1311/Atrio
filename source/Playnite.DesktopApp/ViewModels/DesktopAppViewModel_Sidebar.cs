@@ -16,8 +16,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Playnite.DesktopApp.ViewModels
 {
@@ -219,6 +221,20 @@ namespace Playnite.DesktopApp.ViewModels
         private PagePreloader achievementsPreloader;
         private SidebarItem achievementsSideItem;
         private Task<bool> achievementsData;
+        // The saved picture of the page, decoded off the window thread and held until it is shown or let go.
+        private SnapshotPageSwap achievementsSwap;
+        private BitmapSource achievementsSnapshotImage;
+        private SnapshotKey achievementsSnapshotKey;
+        private bool achievementsSnapshotLoading;
+        // Only for who opened Logros in one of the last runs, or has opened it now: the others get no picture
+        // loaded and no capture timer at all.
+        private bool achievementsSnapshotWanted;
+        private DispatcherTimer achievementsCaptureTimer;
+        private FrameworkElement achievementsShownPage;
+        private object achievementsReturnTab;
+        private readonly SnapshotCaptureGate achievementsCaptureGate = new SnapshotCaptureGate();
+        private bool achievementsCapturePending;
+        private DateTime achievementsShownAt;
 
         /// <summary>What shows the page of the tab. The window sets it.</summary>
         internal PageKeeper Pages { get; set; }
@@ -335,18 +351,500 @@ namespace Playnite.DesktopApp.ViewModels
             // The look given to the page copies the accent color.
             achievementsPage.BuiltWith = () => Application.Current?.TryFindResource("GlyphBrush");
             achievementsPage.Watch(Path.Combine(PlaynitePaths.ExtensionsDataPath, Playnite.Atrio.AtrioInfo.AchievementsPluginId.ToString()));
+            var closed = item.Closed;
+            item.Closed = () =>
+            {
+                closed?.Invoke();
+                // No picture on the way out: the page may be scrolled, filtered or sorted by then, and the
+                // freshly mounted one starts at the top with nothing on. The timer stops here too.
+                StopAchievementsCaptureTimer();
+                // Reading again for the next visit stays: it was let go of on the swap, and the page may be
+                // thrown away while away (its minutes, a new day, changed data) with the picture still to show.
+                StartAchievementsSnapshotLoad();
+            };
             item.Opened = () =>
             {
-                Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
-                var page = (Control)achievementsPage.Get();
                 var settings = GameUnifier.Current?.Settings;
                 if (settings != null)
                 {
+                    achievementsSnapshotWanted = true;
                     achievementsPreloader?.Visited(settings, settings.Save);
                 }
 
-                return page;
+                // There, full and on screen already: nothing to wait for.
+                if (achievementsPage.IsCurrent)
+                {
+                    var current = (Control)achievementsPage.Get();
+                    if (AchievementsFilled(current))
+                    {
+                        achievementsShownPage = current;
+                        achievementsShownAt = DateTime.Now;
+                        if (achievementsCaptureGate.ShouldStartTimer(current))
+                        {
+                            StartAchievementsCaptureTimer();
+                        }
+                        else
+                        {
+                            StopAchievementsCaptureTimer();
+                        }
+
+                        return current;
+                    }
+                }
+
+                if (Pages == null)
+                {
+                    Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
+                    var page = (Control)achievementsPage.Get();
+                    achievementsShownPage = page;
+                    achievementsShownAt = DateTime.Now;
+                    if (achievementsCaptureGate.ShouldStartTimer(page))
+                    {
+                        StartAchievementsCaptureTimer();
+                    }
+                    else
+                    {
+                        StopAchievementsCaptureTimer();
+                    }
+
+                    return page;
+                }
+
+                // The saved picture, or its grey silhouette, goes up at once; the page mounts behind it.
+                StartAchievementsSnapshotLoad();
+                achievementsReturnTab = Tabs.OpenId;
+                var front = MakeAchievementsFront();
+                achievementsSwap?.Dispose();
+                achievementsSwap = new SnapshotPageSwap(Pages,
+                    page => ActiveView = page as Control, AchievementsFilled)
+                {
+                    GiveUp = AchievementsDataKnownEmpty
+                };
+                achievementsSwap.Swapped += OnAchievementsSwapped;
+                achievementsSwap.Failed += OnAchievementsSwapFailed;
+                achievementsSwap.Begin(front, MountAchievementsBehind,
+                    action => TabSwitchCoordinator.AfterPaint(Application.Current.Dispatcher, action));
+                return front;
             };
+        }
+
+        private Control MountAchievementsBehind()
+        {
+            Extensions.EnsureDeferredPluginStarted(Playnite.Atrio.AtrioInfo.AchievementsPluginId);
+            var page = (Control)achievementsPage.Get();
+            // Behind the picture, unseen: Prepare lays it out where it will be shown without showing it.
+            if (Pages != null && !Pages.IsPreparing(page) && page.Parent == null)
+            {
+                Pages.Prepare(page);
+            }
+
+            return page;
+        }
+
+        private void OnAchievementsSwapped(FrameworkElement real)
+        {
+            achievementsShownPage = real;
+            achievementsShownAt = DateTime.Now;
+            if (achievementsCaptureGate.ShouldStartTimer(real))
+            {
+                StartAchievementsCaptureTimer();
+            }
+            else
+            {
+                StopAchievementsCaptureTimer();
+            }
+
+            // Released on the swap: it has been shown, and the page is the drawing now.
+            ReleaseAchievementsSnapshot();
+        }
+
+        private void OnAchievementsSwapFailed()
+        {
+            StopAchievementsCaptureTimer();
+            ReleaseAchievementsSnapshot();
+            var back = achievementsReturnTab;
+            achievementsReturnTab = null;
+            if (back != null)
+            {
+                Tabs.SwitchNow(back);
+            }
+            else
+            {
+                ActiveView = null;
+            }
+        }
+
+        private bool AchievementsFilled(FrameworkElement page)
+        {
+            return page != null && ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any();
+        }
+
+        // Asked again until it answers: false while the answer is still coming, and also when there is no data.
+        // Only the second means the welcome page is the answer and the picture must give way to it.
+        private bool AchievementsDataKnownEmpty()
+        {
+            return !AchievementsDataAnswers() && achievementsData == null;
+        }
+
+        /// <summary>
+        /// What goes up in place of the achievements page until the real one is mounted behind it: the saved
+        /// picture when it counts, and its grey silhouette, with the buttons of Atrio above it, when it doesn't.
+        /// Nothing in it can be touched, with the mouse, the keys or the controller, and the pointer says so.
+        /// </summary>
+        private Control MakeAchievementsFront()
+        {
+            var now = CurrentSnapshotKey();
+            BitmapSource picture = null;
+            if (achievementsSnapshotImage != null && achievementsSnapshotKey != null && now != null)
+            {
+                if (achievementsSnapshotKey.Matches(now))
+                {
+                    picture = achievementsSnapshotImage;
+                }
+                else
+                {
+                    ReleaseAchievementsSnapshot();
+                }
+            }
+
+            FrameworkElement content;
+            if (picture != null)
+            {
+                content = new Image
+                {
+                    Source = picture,
+                    Stretch = Stretch.Fill,
+                    IsHitTestVisible = false
+                };
+            }
+            else
+            {
+                var buttons = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Margin = new Thickness(0, 10, UsesLibraryPanes ? 16 : 140, 0)
+                };
+                foreach (var key in new[] { "LOCAtrioAchievementsRefresh", "LOCAtrioAchievementsSettings" })
+                {
+                    var button = CreateAchievementsButton(key);
+                    button.IsEnabled = false;
+                    buttons.Children.Add(button);
+                }
+
+                var silhouette = new System.Windows.Shapes.Rectangle { Fill = new SolidColorBrush(Color.FromArgb(70, 128, 128, 128)) };
+                var grey = new Grid();
+                grey.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grey.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Grid.SetRow(buttons, 0);
+                Grid.SetRow(silhouette, 1);
+                grey.Children.Add(buttons);
+                grey.Children.Add(silhouette);
+                content = grey;
+            }
+
+            var front = new ContentControl
+            {
+                Content = content,
+                Focusable = false,
+                Cursor = Cursors.Wait,
+                Padding = new Thickness(0),
+                BorderThickness = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            KeyboardNavigation.SetTabNavigation(front, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetDirectionalNavigation(front, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetControlTabNavigation(front, KeyboardNavigationMode.None);
+            void Swallow(object sender, MouseButtonEventArgs e) => e.Handled = true;
+            front.PreviewMouseDown += Swallow;
+            front.PreviewMouseUp += Swallow;
+            front.PreviewMouseWheel += (sender, e) => e.Handled = true;
+            front.PreviewKeyDown += (sender, e) => e.Handled = true;
+            front.PreviewKeyUp += (sender, e) => e.Handled = true;
+            front.PreviewTextInput += (sender, e) => e.Handled = true;
+            // Whole at once, no fade: it is already the drawing of the page.
+            PageFade.ShowAtOnce(front);
+            return front;
+        }
+
+        private SnapshotKey CurrentSnapshotKey()
+        {
+            if (Pages == null || Pages.ActualWidth <= 0 || Pages.ActualHeight <= 0)
+            {
+                return null;
+            }
+
+            var toDevice = PresentationSource.FromVisual(Pages)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+            var color = GameUnifier.Current?.Settings?.AccentColor;
+            if (string.IsNullOrEmpty(color))
+            {
+                if (Application.Current?.TryFindResource("GlyphBrush") is SolidColorBrush brush)
+                {
+                    color = brush.Color.ToString();
+                }
+            }
+
+            string pluginVersion = null;
+            if (Extensions?.Plugins != null &&
+                Extensions.Plugins.TryGetValue(Playnite.Atrio.AtrioInfo.AchievementsPluginId, out var loaded))
+            {
+                pluginVersion = loaded.Description?.Version ??
+                    loaded.Plugin?.GetType().Assembly.GetName().Version?.ToString();
+            }
+
+            return new SnapshotKey
+            {
+                WidthPx = (int)Math.Round(Pages.ActualWidth * Math.Abs(toDevice.M11)),
+                HeightPx = (int)Math.Round(Pages.ActualHeight * Math.Abs(toDevice.M22)),
+                ScaleX = Math.Abs(toDevice.M11),
+                ScaleY = Math.Abs(toDevice.M22),
+                Theme = AppSettings?.Theme,
+                Color = color,
+                Language = AppSettings?.Language,
+                PluginVersion = pluginVersion
+            };
+        }
+
+        private bool HasValidAchievementsSnapshot()
+        {
+            var now = CurrentSnapshotKey();
+            return now != null && achievementsSnapshotImage != null && achievementsSnapshotKey != null &&
+                achievementsSnapshotKey.Matches(now);
+        }
+
+        private void StartAchievementsSnapshotLoad()
+        {
+            if (!achievementsSnapshotWanted || achievementsSnapshotLoading || achievementsSnapshotImage != null)
+            {
+                return;
+            }
+
+            achievementsSnapshotLoading = true;
+            _ = Task.Run(() => AchievementsSnapshot.Load()).ContinueWith(task =>
+            {
+                App.SyncContext.Post(_ =>
+                {
+                    achievementsSnapshotLoading = false;
+                    if (task.Status == TaskStatus.RanToCompletion && task.Result.Image != null)
+                    {
+                        achievementsSnapshotImage = task.Result.Image;
+                        achievementsSnapshotKey = task.Result.Key;
+                    }
+                }, null);
+            }, TaskScheduler.Default);
+        }
+
+        private void ReleaseAchievementsSnapshot()
+        {
+            achievementsSnapshotImage = null;
+            achievementsSnapshotKey = null;
+        }
+
+        // Only while the page is on screen: started on entering it, stopped on leaving it.
+        private void StartAchievementsCaptureTimer()
+        {
+            if (achievementsCaptureTimer == null)
+            {
+                achievementsCaptureTimer = new DispatcherTimer(DispatcherPriority.Background)
+                {
+                    Interval = TimeSpan.FromSeconds(1)
+                };
+                achievementsCaptureTimer.Tick += (_, __) =>
+                {
+                    try
+                    {
+                        CaptureAchievementsIfQuiet();
+                    }
+                    catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+                    {
+                        LogManager.GetLogger().Error(e, "Failed to save the picture of the achievements page.");
+                    }
+                };
+            }
+
+            achievementsCaptureTimer.Start();
+        }
+
+        private void StopAchievementsCaptureTimer()
+        {
+            achievementsCaptureTimer?.Stop();
+        }
+
+        // The page on screen, filled and left alone for a couple of seconds since it was mounted: that is
+        // when its picture is tried, once per mounted page instance. Whatever happens, there is no retry.
+        private void CaptureAchievementsIfQuiet()
+        {
+            var now = DateTime.Now;
+            if (achievementsCapturePending ||
+                now - achievementsShownAt < TimeSpan.FromSeconds(2) ||
+                achievementsPreloader != null && now - achievementsPreloader.LastInput < TimeSpan.FromSeconds(2))
+            {
+                return;
+            }
+
+            CaptureAchievementsNow();
+        }
+
+        private void CaptureAchievementsNow()
+        {
+            var page = achievementsShownPage;
+            if (page == null || Pages == null || !ReferenceEquals(Pages.Page, page) || !AchievementsFilled(page))
+            {
+                return;
+            }
+
+            // Page is filled and quiet: stop the timer and spend this page's single attempt.
+            StopAchievementsCaptureTimer();
+            if (!achievementsCaptureGate.TryBeginAttempt(page))
+            {
+                return;
+            }
+
+            if (AchievementsScrolledOrFiltered(page))
+            {
+                LogManager.GetLogger().Debug("Achievements picture skipped: list is scrolled or filtered.");
+                return;
+            }
+
+            var key = CurrentSnapshotKey();
+            if (key == null)
+            {
+                return;
+            }
+
+            if (!AchievementsSnapshot.WindowOnScreen(page))
+            {
+                // No screen to print from, as in the test bench: render it, as before.
+                var captured = AchievementsSnapshot.Capture(page);
+                if (captured == null)
+                {
+                    return;
+                }
+
+                _ = AchievementsSnapshot.SaveCaptured(captured, key);
+                return;
+            }
+
+            // Take the handle and the page rectangle here, print the window off this thread, and on the way
+            // back check that nothing has changed since: same page, same size, nothing touched.
+            var request = AchievementsSnapshot.BeginPrintCapture(page);
+            if (request == null || achievementsCapturePending)
+            {
+                return;
+            }
+
+            achievementsCapturePending = true;
+            var state = AchievementsPageState(page);
+            var lastInput = achievementsPreloader?.LastInput ?? DateTime.MinValue;
+            _ = Task.Run(() => AchievementsSnapshot.CaptureViaPrintWindow(request)).ContinueWith(task =>
+            {
+                App.SyncContext.Post(_ =>
+                {
+                    achievementsCapturePending = false;
+                    var captured = task.Status == TaskStatus.RanToCompletion ? task.Result : null;
+                    if (captured == null)
+                    {
+                        return;
+                    }
+
+                    var nowKey = CurrentSnapshotKey();
+                    var still = ReferenceEquals(Pages?.Page, page) && ReferenceEquals(achievementsShownPage, page) &&
+                        nowKey != null && key.Matches(nowKey) &&
+                        (achievementsPreloader?.LastInput ?? DateTime.MinValue) == lastInput &&
+                        AchievementsPageState(page) == state && !AchievementsScrolledOrFiltered(page);
+                    if (!still)
+                    {
+                        captured.Dispose();
+                        return;
+                    }
+
+                    _ = AchievementsSnapshot.SaveCaptured(captured, key);
+                }, null);
+            }, TaskScheduler.Default);
+        }
+
+        // Whether the list is scrolled down or a filter is on it: its picture would not be the page as it
+        // opens, so no picture is taken of it then.
+        private bool AchievementsScrolledOrFiltered(FrameworkElement page)
+        {
+            foreach (var scroll in ElementTreeHelper.FindVisualChildren<ScrollViewer>(page))
+            {
+                if (scroll.VerticalOffset > 1 || scroll.HorizontalOffset > 1)
+                {
+                    return true;
+                }
+            }
+
+            foreach (var box in ElementTreeHelper.FindVisualChildren<TextBox>(page))
+            {
+                if (!string.IsNullOrWhiteSpace(box.Text))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(page))
+            {
+                if (System.Windows.Data.CollectionViewSource.GetDefaultView(grid.ItemsSource) is System.ComponentModel.ICollectionView view &&
+                    view.Filter != null)
+                {
+                    return true;
+                }
+            }
+
+            // A filter the add-on keeps in a property of its own controls, by its name.
+            foreach (var element in ElementTreeHelper.FindVisualChildren<FrameworkElement>(page))
+            {
+                foreach (var property in element.GetType().GetProperties())
+                {
+                    if (property.GetIndexParameters().Length > 0 ||
+                        property.Name.IndexOf("filter", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+
+                    object value;
+                    try
+                    {
+                        value = property.GetValue(element);
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+
+                    if (value is string text && !string.IsNullOrWhiteSpace(text))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        // What must not have changed while the window was being printed: scrolls, filter texts and views.
+        private string AchievementsPageState(FrameworkElement page)
+        {
+            var state = new StringBuilder();
+            foreach (var scroll in ElementTreeHelper.FindVisualChildren<ScrollViewer>(page))
+            {
+                state.Append(scroll.VerticalOffset.ToString("0.###")).Append(',').Append(scroll.HorizontalOffset.ToString("0.###")).Append(';');
+            }
+
+            foreach (var box in ElementTreeHelper.FindVisualChildren<TextBox>(page))
+            {
+                state.Append(box.Text).Append(';');
+            }
+
+            foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(page))
+            {
+                var view = System.Windows.Data.CollectionViewSource.GetDefaultView(grid.ItemsSource) as System.ComponentModel.ICollectionView;
+                state.Append(view?.Filter == null ? "-" : "+").Append(';');
+            }
+
+            return state.ToString();
         }
 
         private Control CreateAchievementsPage(Func<Control> open)
@@ -406,13 +904,22 @@ namespace Playnite.DesktopApp.ViewModels
             achievementsPreloader = new PagePreloader(achievementsPage, () => Pages, CanPrepareAchievements,
                 page => ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any())
             {
-                Ready = AchievementsDataAnswers
+                Ready = AchievementsDataAnswers,
+                HasValidSnapshot = HasValidAchievementsSnapshot,
+                SnapshotPending = () => achievementsSnapshotLoading || Pages == null || Pages.ActualWidth <= 0
             };
             var atrio = GameUnifier.Current?.Settings;
             if (atrio != null)
             {
+                // Before StartWithProgram counts this run down: opening Logros in any of the last runs is
+                // what earns the picture its reading at startup. Who never opens it gets neither that nor
+                // the capture timer, which only runs while the page is on screen.
+                achievementsSnapshotWanted = atrio.AchievementsOpenedRuns > 0;
                 achievementsPreloader.StartWithProgram(atrio, atrio.Save);
             }
+
+            // The picture of the last time, decoded off the thread of the window and held for the next click.
+            StartAchievementsSnapshotLoad();
         }
 
         private bool CanPrepareAchievements()

@@ -26,6 +26,8 @@ namespace Playnite.Atrio
         internal static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
         // Long, for a loaded computer: its data may still be on the way.
         internal static readonly TimeSpan FillLimit = TimeSpan.FromMinutes(2);
+        // Runs, counting the ones after the visit, for which having opened the page counts as using it.
+        internal const int RunsKept = 5;
 
         private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly TimeSpan interval = TimeSpan.FromMilliseconds(500);
@@ -44,6 +46,7 @@ namespace Playnite.Atrio
         private DateTime lastTick;
         private TimeSpan lastCpu;
         private int calmTicks;
+        private bool prepareAtOnce;
         private Point lastMouse;
 
         /// <param name="kept">The page to have ready.</param>
@@ -68,31 +71,52 @@ namespace Playnite.Atrio
         public Func<bool> Ready { get; set; }
 
         /// <summary>
+        /// Whether a saved picture that counts can be shown instead of the page right away. Asked on the first
+        /// ticks of a run that may prepare the page; without one, that first preparation happens as soon as the
+        /// window is there, with no quiet waited for. Null counts as no picture.
+        /// </summary>
+        public Func<bool> HasValidSnapshot { get; set; }
+
+        /// <summary>
+        /// Whether the saved picture is still being read. While it is, the first preparation does not rush:
+        /// building at once would stop the window for seconds just before a click that the picture, once read,
+        /// would have answered at once.
+        /// </summary>
+        public Func<bool> SnapshotPending { get; set; }
+
+        /// <summary>When the user last touched anything, by the clock of this preloader.</summary>
+        public DateTime LastInput => lastInput;
+
+        /// <summary>
         /// Called as the program starts. The page takes its memory once it's built, so it is built ahead from the
-        /// start only for who opened it the last time the program ran. For the rest, from their first visit: see
-        /// <see cref="Visited"/>.
+        /// start only for who opened it in any of the last <see cref="RunsKept"/> runs. For the rest, from their
+        /// first visit: see <see cref="Visited"/>.
         /// </summary>
         /// <param name="settings">Where the last run left whether the page was opened.</param>
         /// <param name="save">Writes them.</param>
         public void StartWithProgram(AtrioSettings settings, Action save)
         {
-            if (!settings.AchievementsOpened)
+            if (settings.AchievementsOpenedRuns <= 0)
             {
                 return;
             }
 
-            // Only a visit in this run says so to the next one.
+            // This run is one of the counted ones; only a visit in it renews the count.
+            settings.AchievementsOpenedRuns--;
             settings.AchievementsOpened = false;
             save();
+            // With no picture to show, the first preparation of this run does not wait for quiet.
+            prepareAtOnce = true;
             Start();
         }
 
-        /// <summary>The user opened the page: it is kept ready from now on, and from the start the next time.</summary>
+        /// <summary>The user opened the page: it is kept ready from now on, and from the start for the next runs.</summary>
         public void Visited(AtrioSettings settings, Action save)
         {
-            if (!settings.AchievementsOpened)
+            if (!settings.AchievementsOpened || settings.AchievementsOpenedRuns != RunsKept)
             {
                 settings.AchievementsOpened = true;
+                settings.AchievementsOpenedRuns = RunsKept;
                 save();
             }
 
@@ -148,8 +172,16 @@ namespace Playnite.Atrio
                 return;
             }
 
-            if (!calm || time - lastInput < QuietInput || time - kept.LastChange < QuietData ||
-                time - lastBuild < BetweenBuilds || kept.IsCurrent || !allowed() || Ready?.Invoke() == false)
+            // The first preparation of a run with no picture that counts: as soon as the window is there,
+            // with none of the quiet waited for. Only that one: it is over as soon as a page is prepared.
+            var atOnce = prepareAtOnce && SnapshotPending?.Invoke() != true && HasValidSnapshot?.Invoke() != true;
+            if (!atOnce && (!calm || time - lastInput < QuietInput || time - kept.LastChange < QuietData ||
+                time - lastBuild < BetweenBuilds))
+            {
+                return;
+            }
+
+            if (kept.IsCurrent || !allowed() || Ready?.Invoke() == false)
             {
                 return;
             }
@@ -167,6 +199,7 @@ namespace Playnite.Atrio
                 preparing = page;
                 preparingSince = time;
                 filledSince = null;
+                prepareAtOnce = false;
             }
         }
 

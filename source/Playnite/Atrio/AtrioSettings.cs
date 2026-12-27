@@ -79,6 +79,12 @@ namespace Playnite.Atrio
         public bool AchievementsOpened { get; set; }
 
         /// <summary>
+        /// Runs left, counting this one, in which the page of the achievements may be built before being asked
+        /// for: opening it gives five. Whoever opened it in any of the last five runs counts as using it.
+        /// </summary>
+        public int AchievementsOpenedRuns { get; set; }
+
+        /// <summary>
         /// The extensions of the browser the person turned on, by their identity in the Chrome Web Store. None at first:
         /// each one is downloaded from there.
         /// </summary>
@@ -155,6 +161,12 @@ namespace Playnite.Atrio
                         settings.DynamicCollections = settings.DynamicCollections ?? new List<Guid>();
                         settings.HomeCollections = settings.HomeCollections ?? new List<Guid>();
                         settings.BrowserExtensions = settings.BrowserExtensions ?? new List<string>();
+                        // Written by versions with only the mark: it counts for this run, as it did then.
+                        if (settings.AchievementsOpened && settings.AchievementsOpenedRuns <= 0)
+                        {
+                            settings.AchievementsOpenedRuns = 1;
+                        }
+
                         return settings;
                     }
                 }

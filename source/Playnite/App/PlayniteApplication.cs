@@ -1172,6 +1172,16 @@ namespace Playnite
                 {
                     logger.Error(exc, "Failed to clear the stores cache of the Windows browser.");
                 }
+
+                // The saved picture of the achievements page lives with the caches: it goes out with them.
+                try
+                {
+                    Playnite.Atrio.AchievementsSnapshot.Delete();
+                }
+                catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(exc, "Failed to clear the saved picture of the achievements page.");
+                }
             }
 
             CefTools.ConfigureCef(AppSettings.TraceLogEnabled);

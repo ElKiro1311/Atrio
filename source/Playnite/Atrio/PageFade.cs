@@ -38,13 +38,26 @@ namespace Playnite.Atrio
         private static readonly ConditionalWeakTable<FrameworkElement, State> states =
             new ConditionalWeakTable<FrameworkElement, State>();
 
+        // Views that show at once, whole: a saved picture of a page, which is already the drawing of the page.
+        private static readonly ConditionalWeakTable<FrameworkElement, object> shownAtOnce =
+            new ConditionalWeakTable<FrameworkElement, object>();
+
         /// <summary>The animations of Windows, for tests.</summary>
         public static Func<bool> Animates { get; set; } = () => SystemParameters.ClientAreaAnimation;
+
+        /// <summary>Marks a view to show whole at once, with no fade: it is already drawn.</summary>
+        public static void ShowAtOnce(FrameworkElement view)
+        {
+            if (view != null)
+            {
+                shownAtOnce.GetOrCreateValue(view);
+            }
+        }
 
         /// <summary>Holds the page invisible and a few pixels low, from before it is put on screen.</summary>
         public static void Prepare(FrameworkElement view)
         {
-            if (view == null)
+            if (view == null || shownAtOnce.TryGetValue(view, out _))
             {
                 return;
             }

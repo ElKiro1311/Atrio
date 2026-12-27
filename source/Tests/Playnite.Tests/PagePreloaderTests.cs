@@ -117,7 +117,7 @@ namespace Playnite.Tests
         }
 
         [Test]
-        public void ItIsMountedFromTheStartOnlyForWhoOpenedItTheLastTimeTest()
+        public void ItIsMountedFromTheStartForWhoOpenedItInAnyOfTheLastFiveRunsTest()
         {
             var saved = JsonConvert.SerializeObject(new AtrioSettings());
 
@@ -127,18 +127,56 @@ namespace Playnite.Tests
             keeper.Page = kept.Get();
             preloader.Visited(settings, () => saved = JsonConvert.SerializeObject(settings));
 
-            // The second: it's built without being asked for.
-            settings = NewRun(saved);
-            preloader.StartWithProgram(settings, () => saved = JsonConvert.SerializeObject(settings));
-            Pass(PagePreloader.QuietInput.TotalSeconds);
-            Assert.AreEqual(1, built);
-            Assert.IsTrue(keeper.IsPreparing(kept.Get()));
+            // The next five runs build it without being asked for, opened or not.
+            for (var run = 0; run < PagePreloader.RunsKept; run++)
+            {
+                settings = NewRun(saved);
+                preloader.StartWithProgram(settings, () => saved = JsonConvert.SerializeObject(settings));
+                Pass(PagePreloader.QuietInput.TotalSeconds);
+                Assert.AreEqual(1, built, $"run {run + 2} after the visit");
+                Assert.IsTrue(keeper.IsPreparing(kept.Get()));
+            }
 
-            // And not opened in it, so the third one leaves it alone.
+            // The sixth: the visit no longer counts.
             settings = NewRun(saved);
             preloader.StartWithProgram(settings, () => saved = JsonConvert.SerializeObject(settings));
             Pass(PagePreloader.QuietInput.TotalSeconds);
             Assert.AreEqual(0, built);
+        }
+
+        [Test]
+        public void WithNoPictureThatCountsTheFirstPreparationWaitsForNoQuietTest()
+        {
+            var settings = NewRun(JsonConvert.SerializeObject(new AtrioSettings
+            {
+                AchievementsOpenedRuns = 1
+            }));
+            preloader.StartWithProgram(settings, () => { });
+
+            // Not calm, and no quiet at all: built all the same, once.
+            preloader.Tick(false);
+            Assert.AreEqual(1, built);
+            Assert.IsTrue(keeper.IsPreparing(kept.Get()));
+
+            Pass(PagePreloader.FillLimit.TotalSeconds);
+            preloader.Tick(false);
+            Assert.AreEqual(1, built, "only that first one");
+        }
+
+        [Test]
+        public void WithAPictureThatCountsTheFirstPreparationWaitsForQuietTest()
+        {
+            var settings = NewRun(JsonConvert.SerializeObject(new AtrioSettings
+            {
+                AchievementsOpenedRuns = 1
+            }));
+            preloader.HasValidSnapshot = () => true;
+            preloader.StartWithProgram(settings, () => { });
+
+            preloader.Tick(false);
+            Assert.AreEqual(0, built);
+            Pass(PagePreloader.QuietInput.TotalSeconds);
+            Assert.AreEqual(1, built);
         }
 
         [Test]
