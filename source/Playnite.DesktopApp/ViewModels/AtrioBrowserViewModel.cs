@@ -178,7 +178,7 @@ namespace Playnite.DesktopApp.ViewModels
         private WebView2 CreateEdge()
         {
             edge = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 27, 40, 56) };
-            cookies = new CookieBridge(EdgeBrowser.SessionsPicturePath);
+            cookies = new CookieBridge(EdgeBrowser.SessionsPicturePath, () => main.AppSettings.StoreWebViewsUseWindowsBrowser);
             edgeReady = StartEdgeSafeAsync(edge);
             return edge;
         }

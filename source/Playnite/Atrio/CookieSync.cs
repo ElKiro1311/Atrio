@@ -69,6 +69,20 @@ namespace Playnite.Atrio
         }
 
         /// <summary>
+        /// Whether both sides meet as if for the first time: nothing is remembered of either, or the durable side
+        /// (the file of Atrio, or Chromium while it still serves) came back empty with sessions remembered, which
+        /// means it lost its data rather than that every store signed out at once. In both cases each side gets
+        /// what it lacks and nothing is deleted on either.
+        /// </summary>
+        public static bool NeedsFirstMerge(IEnumerable<BridgeCookie> durableNow, IDictionary<string, string> durableBefore, IDictionary<string, string> otherBefore)
+        {
+            var durableCount = durableBefore?.Count ?? 0;
+            var otherCount = otherBefore?.Count ?? 0;
+            return (durableCount == 0 && otherCount == 0) ||
+                   (durableCount > 0 && Index(durableNow).Count == 0);
+        }
+
+        /// <summary>
         /// The cookies of the session that a browser lost because it closed aren't a sign out: they don't go away from
         /// the other side.
         /// </summary>

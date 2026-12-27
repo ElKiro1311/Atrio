@@ -26,16 +26,18 @@ namespace Playnite.Atrio
     /// Keeps the sessions of the stores the same in the browser of Atrio and in the browser of Windows, so turning the
     /// Windows browser on or off signs nobody out.
     ///
-    /// The browser of Atrio is the one that lasts: it keeps the cookies of the session when it closes. The browser of
-    /// Windows drops them each time its last page closes, so whatever it lacks is handed to it again before it loads
-    /// anything, and what it got new is brought back before it closes. Each side is compared with its own picture, kept
-    /// on disk as fingerprints, so a sign out counts, and a browser that has just started or comes back empty never
-    /// takes anything away from the other.
+    /// The side of Atrio is the one that lasts: the browser of Atrio while the Windows browser is off, and the
+    /// encrypted file of Atrio while it is on, because the browser of Windows drops the cookies of the session each
+    /// time its last page closes. Whatever it lacks is handed to it again before it loads anything, and what it got
+    /// new is brought back before it closes. Each side is compared with its own picture, kept on disk as
+    /// fingerprints (C for the browser of Atrio, F for its file, W for the browser of Windows), so a sign out
+    /// counts, and a browser that has just started or comes back empty never takes anything away from the other.
     /// </summary>
     public class SessionMirror
     {
         private static readonly ILogger logger = LogManager.GetLogger();
-        private readonly ICookieJar bundled;
+        private ICookieJar bundled;
+        private char bundledSide = 'C';
         private readonly string picturePath;
         private readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         private long lastBrowser = -1;
@@ -45,6 +47,42 @@ namespace Playnite.Atrio
         {
             this.bundled = bundled;
             this.picturePath = picturePath;
+        }
+
+        /// <summary>
+        /// From now on the side of Atrio is <paramref name="jar"/>, remembered in the picture under
+        /// <paramref name="side"/> ('C' or 'F'): the other side's picture is kept, so nothing is taken as gone
+        /// just because the durable side changed.
+        /// </summary>
+        public void SwitchBundled(ICookieJar jar, char side)
+        {
+            bundled = jar;
+            bundledSide = side;
+            bundledWins = false;
+        }
+
+        /// <summary>The picture kept on disk for one side ('C', 'F' or 'W'), fingerprints only.</summary>
+        public Dictionary<string, string> LoadSidePicture(char side)
+        {
+            var all = LoadAllPictures(picturePath);
+            return all.TryGetValue(side, out var picture)
+                ? new Dictionary<string, string>(picture)
+                : new Dictionary<string, string>();
+        }
+
+        /// <summary>Replaces one side's picture on disk, keeping the others as they are.</summary>
+        public void SaveSidePicture(char side, Dictionary<string, string> picture)
+        {
+            try
+            {
+                var all = LoadAllPictures(picturePath);
+                all[side] = picture;
+                WriteAllPictures(all);
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                logger.Debug(e, "Failed to save a picture of the sessions of the stores.");
+            }
         }
 
         /// <summary>
@@ -92,8 +130,7 @@ namespace Playnite.Atrio
 
                 // The first time nothing is known, and an empty browser with sessions remembered has lost its data:
                 // in both cases each side gets what it lacks and nothing is deleted.
-                var first = (bundledBefore.Count == 0 && windowsBefore.Count == 0) ||
-                            (haveBundled.Count == 0 && bundledBefore.Count > 0);
+                var first = CookieSync.NeedsFirstMerge(inBundled, bundledBefore, windowsBefore);
                 if (first)
                 {
                     foreach (var cookie in haveWindows.Values)
@@ -214,18 +251,29 @@ namespace Playnite.Atrio
         // Read from disk every time: "clear web cache" deletes the file along with the data of the browser.
         private void LoadPictures(out Dictionary<string, string> bundledPicture, out Dictionary<string, string> windowsPicture)
         {
-            bundledPicture = new Dictionary<string, string>();
-            windowsPicture = new Dictionary<string, string>();
+            var all = LoadAllPictures(picturePath);
+            bundledPicture = all.TryGetValue(bundledSide, out var bundled) ? bundled : new Dictionary<string, string>();
+            windowsPicture = all.TryGetValue('W', out var windows) ? windows : new Dictionary<string, string>();
+        }
+
+        private static Dictionary<char, Dictionary<string, string>> LoadAllPictures(string path)
+        {
+            var all = new Dictionary<char, Dictionary<string, string>>();
             try
             {
-                if (File.Exists(picturePath))
+                if (File.Exists(path))
                 {
-                    foreach (var line in File.ReadAllLines(picturePath))
+                    foreach (var line in File.ReadAllLines(path))
                     {
                         var parts = line.Split(new[] { '\t' }, 3);
-                        if (parts.Length == 3)
+                        if (parts.Length == 3 && parts[0].Length == 1 && "CFW".IndexOf(parts[0][0]) >= 0)
                         {
-                            (parts[0] == "W" ? windowsPicture : bundledPicture)[parts[1]] = parts[2];
+                            if (!all.TryGetValue(parts[0][0], out var picture))
+                            {
+                                picture = all[parts[0][0]] = new Dictionary<string, string>();
+                            }
+
+                            picture[parts[1]] = parts[2];
                         }
                     }
                 }
@@ -234,29 +282,39 @@ namespace Playnite.Atrio
             {
                 logger.Debug(e, "Failed to read the picture of the sessions of the stores.");
             }
+
+            return all;
         }
 
         private void SavePictures(Dictionary<string, string> bundledPicture, Dictionary<string, string> windowsPicture)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(picturePath));
-                IEnumerable<string> lines(string side, Dictionary<string, string> picture) =>
-                    picture.Where(a => !a.Key.Contains("\t") && !a.Key.Contains("\n")).Select(a => side + "\t" + a.Key + "\t" + a.Value);
-                var temp = picturePath + ".tmp";
-                File.WriteAllLines(temp, lines("C", bundledPicture).Concat(lines("W", windowsPicture)));
-                if (File.Exists(picturePath))
-                {
-                    File.Replace(temp, picturePath, null);
-                }
-                else
-                {
-                    File.Move(temp, picturePath);
-                }
+                var all = LoadAllPictures(picturePath);
+                all[bundledSide] = bundledPicture;
+                all['W'] = windowsPicture;
+                WriteAllPictures(all);
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {
                 logger.Debug(e, "Failed to save the picture of the sessions of the stores.");
+            }
+        }
+
+        private void WriteAllPictures(Dictionary<char, Dictionary<string, string>> all)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(picturePath));
+            IEnumerable<string> lines(char side, Dictionary<string, string> picture) =>
+                picture.Where(a => !a.Key.Contains("\t") && !a.Key.Contains("\n")).Select(a => side + "\t" + a.Key + "\t" + a.Value);
+            var temp = picturePath + ".tmp";
+            File.WriteAllLines(temp, all.SelectMany(a => lines(a.Key, a.Value)));
+            if (File.Exists(picturePath))
+            {
+                File.Replace(temp, picturePath, null);
+            }
+            else
+            {
+                File.Move(temp, picturePath);
             }
         }
     }

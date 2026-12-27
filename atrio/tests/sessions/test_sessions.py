@@ -8,7 +8,9 @@ add-on; nothing is asked of the network.
 
     python test_sessions.py --app output/Bench [--work <folder>] [--keep] [--stages 1234]
 
-Runs 1 to 4 are one chain and run 5 stands alone: "--stages 1234" and "--stages 5" can go at the same time.
+Runs 1 to 4 are one chain, run 5 stands alone, and runs 6 to 7 are a chain of their own: with the option on and
+the passing done, run 6 deletes every cookie of the browser of Atrio and run 7 must still be signed in, from the
+encrypted file Atrio keeps itself. "--stages 1234", "--stages 5" and "--stages 67" can go at the same time.
 
 Exit code 0 when every check passed. It needs the .NET SDK (dotnet on PATH) to build the add-on.
 """
@@ -33,7 +35,7 @@ COOKIES = ['session', 'remember', 'plain', 'cross', 'shared', 'odd']
 HOST, DOMAIN = 'www.atrio.localhost', 'atrio.localhost'
 # A long value with the characters that real stores put in theirs.
 ODD = '{user}|a=b%7C"c d"/+==' + 'x' * 3000
-STAGES = ['1', '2', '3', '4', '5']
+STAGES = ['1', '2', '3', '4', '5', '6', '7']
 # What must happen to a page the same way with both browsers. "identity" is only shown.
 SAME = ['dialog', 'password', 'download', 'permission', 'popup', 'popup-click', 'download-window']
 DOWNLOAD = f'atrio-sessions-test-{uuid.uuid4().hex}.bin'
@@ -147,7 +149,7 @@ def main():
     parser.add_argument('--app', required=True, help='a bench build (build.ps1 -Bench)')
     parser.add_argument('--work', help='where to copy it; a temporary folder by default')
     parser.add_argument('--keep', action='store_true', help='keep the copy and its logs')
-    parser.add_argument('--stages', default=''.join(STAGES), help='which of the runs 1 to 5 to do')
+    parser.add_argument('--stages', default=''.join(STAGES), help='which of the runs 1 to 7 to do')
     options = parser.parse_args()
 
     source = os.path.abspath(options.app)

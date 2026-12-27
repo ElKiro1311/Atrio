@@ -123,10 +123,36 @@ namespace SessionsTest
 
                 case "5":
                     // What a page can do, first with the browser of Atrio and then with the one of Windows.
+                    var popupBefore = BundledValue("popupclick");
                     Probes("off");
                     Switch(true);
                     Browser("probes: on", "WindowsWebView");
                     Probes("on");
+                    Switch(false);
+                    Check("a sign in done in a pop-up reaches the browser of Atrio when turning it off",
+                        WaitBundledChanged("popupclick", popupBefore), BundledValue("popupclick") ?? "none");
+                    break;
+
+                case "6":
+                    // Signed in with the browser of today, turned on (the sessions pass to the keeping of Atrio),
+                    // and then every cookie of the browser of Atrio is deleted through its own interface.
+                    Browser("file keeping: off at first", "OffscreenWebView");
+                    Visit("/login?user=fran");
+                    Expect("signed in with the browser of Atrio (file case)", "fran", "fran");
+                    Switch(true);
+                    Browser("file keeping: on", "WindowsWebView");
+                    // Only the cookies are judged here: the keeping of them is what this case is about.
+                    Expect("turning it on passes the session to the keeping of Atrio", "fran", null);
+                    DeleteBundledCookies();
+                    Check("the browser of Atrio no longer has the session cookie",
+                        BundledValue("session") == null, BundledValue("session") ?? "none");
+                    Pause();
+                    break;
+
+                case "7":
+                    // The program has been closed and opened again, with the option on and Chromium emptied.
+                    Browser("file keeping: restart still on", "WindowsWebView");
+                    Expect("still in after the browser of Atrio lost its cookies", "fran", null);
                     break;
             }
         }
@@ -173,13 +199,7 @@ namespace SessionsTest
             Probe(option, "popup", () => InWindow("/probe/popup", a => a.Contains("message="), 10));
             Probe(option, "identity", () => InWindow("/probe/identity", a => a.Contains("script="), 8));
 
-            var before = BundledValue("popupclick");
             Probe(option, "popup-click", () => InWindow("/probe/popup-click", a => a.Contains("message="), 10, Click));
-            if (option == "on")
-            {
-                var after = BundledValue("popupclick");
-                Check("a sign in done in a pop-up reaches the browser of Atrio", after != null && after != before, after ?? "none");
-            }
 
             Probe(option, "download-window", () => DownloadInWindow(option));
         }
@@ -374,6 +394,35 @@ namespace SessionsTest
         private string BundledValue(string name) =>
             Cef.GetGlobalCookieManager().VisitAllCookiesAsync().GetAwaiter().GetResult().
                 FirstOrDefault(a => a.Name == name && a.Domain == Host)?.Value;
+
+        private bool WaitBundledChanged(string name, string before)
+        {
+            for (var i = 0; i < 50; i++)
+            {
+                var now = BundledValue(name);
+                if (now != null && now != before)
+                {
+                    return true;
+                }
+
+                Thread.Sleep(200);
+            }
+
+            return false;
+        }
+
+        /// <summary>Deletes every cookie of the browser of Atrio, through its own interface.</summary>
+        private void DeleteBundledCookies()
+        {
+            var manager = Cef.GetGlobalCookieManager();
+            var cookies = manager.VisitAllCookiesAsync().GetAwaiter().GetResult();
+            foreach (var cookie in cookies)
+            {
+                manager.DeleteCookiesAsync(cookie.Domain, cookie.Name).GetAwaiter().GetResult();
+            }
+
+            manager.FlushStoreAsync().GetAwaiter().GetResult();
+        }
 
         private void SignInInWindow(string user)
         {

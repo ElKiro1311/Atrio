@@ -244,26 +244,92 @@ namespace Playnite.DesktopApp.Atrio
 
     /// <summary>
     /// The sessions of the browser of Edge and of the other one, which the friends of Steam, the installs without
-    /// the store and the add-ons read. Each side gets what changed on the other since the last time: new cookies,
-    /// changed ones and the ones that went away, so signing out also counts. Each side is compared with its own
-    /// picture, kept on disk as fingerprints, so a restart doesn't make an old session of one side overwrite a newer
-    /// one of the other, and a cookie one engine refuses is never taken as gone.
+    /// the store and the add-ons read. The other side is the browser of Atrio, or, while the Windows browser serves
+    /// the stores, the encrypted file where Atrio now keeps those sessions: a sign in here reaches the stores
+    /// either way. Each side gets what changed on the other since the last time: new cookies, changed ones and the
+    /// ones that went away, so signing out also counts. Each side is compared with its own picture, kept on disk as
+    /// fingerprints, so a restart doesn't make an old session of one side overwrite a newer one of the other, and a
+    /// cookie one engine refuses is never taken as gone.
     /// </summary>
     public class CookieBridge
     {
         private static readonly ILogger logger = LogManager.GetLogger();
+        private static readonly CefCookieJar cefJar = new CefCookieJar();
         private readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         private readonly string picturePath;
+        private readonly Func<bool> useFileMode;
         private Dictionary<string, string> lastCef;
         private Dictionary<string, string> lastEdge;
         private bool firstFromEdge = true;
         private bool remembered;
         private string savedText;
 
-        public CookieBridge(string picturePath)
+        public CookieBridge(string picturePath) : this(picturePath, null)
+        {
+        }
+
+        public CookieBridge(string picturePath, Func<bool> useFileMode)
         {
             this.picturePath = picturePath;
+            this.useFileMode = useFileMode;
         }
+
+        /// <summary>
+        /// Whether the durable side is the file of Atrio. The Browser tab never writes into the file before
+        /// the sessions have been passed to it: with the setting on but the file not yet the guardian, the
+        /// passing is tried first, off the window thread. If Chromium doesn't answer, this time goes on with
+        /// Chromium, as today.
+        /// </summary>
+        private async Task<bool> FileModeAsync()
+        {
+            if (useFileMode == null || !useFileMode())
+            {
+                return false;
+            }
+
+            if (StoreSessions.IsFileMode)
+            {
+                return true;
+            }
+
+            await Task.Run(() => StoreSessions.EnsureFileMode());
+            return StoreSessions.IsFileMode;
+        }
+
+        private ICookieJar DurableJar(bool fileMode) => fileMode ? (ICookieJar)DurableSessions.File : cefJar;
+
+        private Task<List<BridgeCookie>> ReadDurableAsync(bool fileMode) => DurableJar(fileMode).ReadAsync();
+
+        private async Task<bool> WriteDurableAsync(BridgeCookie cookie, bool fileMode)
+        {
+            if (fileMode)
+            {
+                await DurableSessions.File.WriteAsync(cookie);
+                return true;
+            }
+
+            return await CefCookieJar.SetAsync(Cef.GetGlobalCookieManager(), cookie);
+        }
+
+        private async Task DeleteDurableAsync(BridgeCookie gone, bool fileMode)
+        {
+            if (fileMode)
+            {
+                await DurableSessions.File.DeleteAsync(gone);
+                return;
+            }
+
+            // Only that cookie: an expired copy with its domain and path replaces it. Deleting by name would also
+            // take the ones of the same name in the host, the domain or other paths. HttpOnly, because only a cookie
+            // with it can replace one that has it.
+            gone.Value = string.Empty;
+            gone.HttpOnly = true;
+            gone.Expires = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            await Cef.GetGlobalCookieManager().SetCookieAsync(CookieSync.GetUrl(gone), CefCookieJar.ToCef(gone));
+        }
+
+        private Task SaveDurableAsync(bool fileMode) =>
+            fileMode ? DurableSessions.File.SaveAsync() : cefJar.SaveAsync();
 
         /// <summary>Both ways: first what changed in Edge, which is where the person signs in, then the rest.</summary>
         public async Task SyncAsync(CoreWebView2CookieManager edge)
@@ -295,7 +361,8 @@ namespace Playnite.DesktopApp.Atrio
         {
             try
             {
-                var cef = await ReadCefAsync();
+                var fileMode = await FileModeAsync();
+                var cef = await ReadDurableAsync(fileMode);
                 if (cef == null)
                 {
                     return;
@@ -315,14 +382,14 @@ namespace Playnite.DesktopApp.Atrio
                     }
                 }
 
-                var manager = Cef.GetGlobalCookieManager();
                 foreach (var cookie in merge.Item2)
                 {
-                    await CefCookieJar.SetAsync(manager, cookie);
+                    await WriteDurableAsync(cookie, fileMode);
                 }
 
+                await SaveDurableAsync(fileMode);
                 lastEdge = CookieSync.Picture((await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore));
-                lastCef = CookieSync.Picture(await ReadCefAsync() ?? new List<BridgeCookie>());
+                lastCef = CookieSync.Picture(await ReadDurableAsync(fileMode) ?? new List<BridgeCookie>());
                 remembered = true;
                 firstFromEdge = false;
                 SavePictures();
@@ -347,14 +414,25 @@ namespace Playnite.DesktopApp.Atrio
                     return;
                 }
 
-                var cef = await ReadCefAsync();
+                var fileMode = await FileModeAsync();
+                var cef = await ReadDurableAsync(fileMode);
                 if (cef == null)
                 {
                     return;
                 }
 
-                var changes = CookieSync.Changes(cef, lastCef);
                 var edgeBefore = (await edge.GetCookiesAsync(null)).Select(WindowsCookieJar.FromCore).ToList();
+
+                // The durable side came back empty with sessions remembered: it lost its data (the passing
+                // hasn't happened yet, the file was put aside, or it vanished), it did not sign out everywhere.
+                // Like the first time: each side gets what it lacks and nothing is deleted on either.
+                if (CookieSync.NeedsFirstMerge(cef, lastCef, lastEdge))
+                {
+                    await FirstMergeAsync(edge);
+                    return;
+                }
+
+                var changes = CookieSync.Changes(cef, lastCef);
                 changes = Tuple.Create(changes.Item1, CookieSync.SafeDeletes(changes.Item2, edgeBefore, lastEdge));
                 lastCef = CookieSync.Picture(cef);
                 if (changes.Item1.Count == 0 && changes.Item2.Count == 0)
@@ -413,13 +491,30 @@ namespace Playnite.DesktopApp.Atrio
             await busy.WaitAsync();
             try
             {
-                if (!Cef.IsInitialized.GetValueOrDefault())
+                var fileMode = await FileModeAsync();
+                if (!fileMode && !Cef.IsInitialized.GetValueOrDefault())
                 {
                     return;
                 }
 
                 LoadPictures();
                 if (!remembered)
+                {
+                    await FirstMergeAsync(edge);
+                    return;
+                }
+
+                // The durable side cannot be asked (its file is busy elsewhere): nothing is passed or
+                // taken away, and the pictures stay as they are for the next sync.
+                var durableNow = await ReadDurableAsync(fileMode);
+                if (durableNow == null)
+                {
+                    return;
+                }
+
+                // The durable side came back empty with sessions remembered: it lost its data, it did not
+                // sign out everywhere. Like the first time: each side gets what it lacks, nothing deleted.
+                if (CookieSync.NeedsFirstMerge(durableNow, lastCef, lastEdge))
                 {
                     await FirstMergeAsync(edge);
                     return;
@@ -442,8 +537,7 @@ namespace Playnite.DesktopApp.Atrio
                 }
 
                 // B: a cookie the other browser renewed meanwhile isn't taken away.
-                changes = Tuple.Create(changes.Item1, CookieSync.SafeDeletes(changes.Item2, await ReadCefAsync() ?? new List<BridgeCookie>(), lastCef));
-                var manager = Cef.GetGlobalCookieManager();
+                changes = Tuple.Create(changes.Item1, CookieSync.SafeDeletes(changes.Item2, await ReadDurableAsync(fileMode) ?? new List<BridgeCookie>(), lastCef));
                 var refused = 0;
                 foreach (var key in changes.Item2)
                 {
@@ -452,13 +546,7 @@ namespace Playnite.DesktopApp.Atrio
                     {
                         if (gone != null)
                         {
-                            // Only that cookie: an expired copy with its domain and path replaces it. Deleting by
-                            // name would also take the ones of the same name in the host, the domain or other paths.
-                            // HttpOnly, because only a cookie with it can replace one that has it.
-                            gone.Value = string.Empty;
-                            gone.HttpOnly = true;
-                            gone.Expires = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                            await manager.SetCookieAsync(CookieSync.GetUrl(gone), CefCookieJar.ToCef(gone));
+                            await DeleteDurableAsync(gone, fileMode);
                         }
                     }
                     catch (Exception e) when (!(e is OutOfMemoryException))
@@ -469,13 +557,14 @@ namespace Playnite.DesktopApp.Atrio
 
                 foreach (var cookie in changes.Item1)
                 {
-                    if (!await CefCookieJar.SetAsync(manager, cookie))
+                    if (!await WriteDurableAsync(cookie, fileMode))
                     {
                         refused++;
                     }
                 }
 
-                CookieSync.Update(lastCef, changes.Item1, changes.Item2, await ReadCefAsync() ?? new List<BridgeCookie>());
+                await SaveDurableAsync(fileMode);
+                CookieSync.Update(lastCef, changes.Item1, changes.Item2, await ReadDurableAsync(fileMode) ?? new List<BridgeCookie>());
                 SavePictures();
                 logger.Info($"Sessions from Edge: {changes.Item1.Count} cookies ({refused} refused), {changes.Item2.Count} gone.");
             }
