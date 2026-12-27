@@ -309,7 +309,7 @@ namespace Playnite
         public int Version
         {
             get; set;
-        } = 11;
+        } = 12;
 
         private DetailsVisibilitySettings detailsVisibility = new DetailsVisibilitySettings();
         public DetailsVisibilitySettings DetailsVisibility
@@ -1087,9 +1087,9 @@ namespace Playnite
             }
         }
 
-        private bool storeWebViewsUseWindowsBrowser = false;
+        private bool storeWebViewsUseWindowsBrowser = true;
 
-        /// <summary>Experimental: the store pages of the add-ons open in the browser that Windows brings (WebView2) instead of the browser of Atrio.</summary>
+        /// <summary>The store pages of the add-ons open in the browser that Windows brings (WebView2) instead of the browser of Atrio.</summary>
         public bool StoreWebViewsUseWindowsBrowser
         {
             get
@@ -2633,6 +2633,13 @@ namespace Playnite
                 }
 
                 settings.Version = 11;
+            }
+
+            if (settings.Version == 11)
+            {
+                // The Windows browser is now on by default for the stores, once: anyone who turns it off later keeps it off.
+                settings.StoreWebViewsUseWindowsBrowser = true;
+                settings.Version = 12;
             }
 
             settings.WindowPositions = LoadExternalConfig<WindowPositions>(PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath);

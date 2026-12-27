@@ -137,6 +137,7 @@ namespace Playnite.DesktopApp.ViewModels
 
         private ChromiumWebBrowser CreateChromium()
         {
+            CefTools.EnsureInitialized();
             var view = new ChromiumWebBrowser
             {
                 RequestHandler = new InAppBrowserRequestHandler(),

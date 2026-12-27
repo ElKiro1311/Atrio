@@ -1184,14 +1184,24 @@ namespace Playnite
                 }
             }
 
-            CefTools.ConfigureCef(AppSettings.TraceLogEnabled);
-            if (!CefTools.IsInitialized)
+            CefTools.Prepare(AppSettings.TraceLogEnabled);
+            var storesUseWindows = AppSettings.StoreWebViewsUseWindowsBrowser && WebView.WebViewFactory.IsWindowsBrowserAvailable();
+            if (!storesUseWindows || !WebView.StoreSessions.HasPassed)
             {
-                Dialogs.ShowErrorMessage(
-                    ResourceProvider.GetString("LOCCefSharpInitError"),
-                    ResourceProvider.GetString("LOCStartupError"));
-                Quit();
-                return false;
+                CefTools.EnsureInitialized();
+                if (!CefTools.IsInitialized)
+                {
+                    if (!storesUseWindows)
+                    {
+                        Dialogs.ShowErrorMessage(
+                            ResourceProvider.GetString("LOCCefSharpInitError"),
+                            ResourceProvider.GetString("LOCStartupError"));
+                        Quit();
+                        return false;
+                    }
+
+                    logger.Warn("Chromium could not be initialized on startup, but the stores use the Windows browser.");
+                }
             }
 
             // Turning the Windows browser on or off for the stores takes their sessions along.

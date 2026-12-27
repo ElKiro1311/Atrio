@@ -151,6 +151,7 @@ namespace SessionsTest
 
                 case "7":
                     // The program has been closed and opened again, with the option on and Chromium emptied.
+                    RapidOpenReadClose("fran");
                     Browser("file keeping: restart still on", "WindowsWebView");
                     Expect("still in after the browser of Atrio lost its cookies", "fran", null);
                     break;
@@ -388,6 +389,59 @@ namespace SessionsTest
                 Read(view, "/account");
                 return view.GetCookies().FirstOrDefault(a => a.Name == name && a.Domain == Host)?.Expires?.ToUniversalTime();
             }
+        }
+
+        /// <summary>A cookie of the encrypted file Atrio keeps itself.</summary>
+        private string FileValue(string name)
+        {
+            var file = Program("Playnite.WebView.DurableSessions").GetProperty("File").GetValue(null);
+            var task = (Task)file.GetType().GetMethod("ReadAsync").Invoke(file, null);
+            task.GetAwaiter().GetResult();
+            var list = (System.Collections.IEnumerable)task.GetType().GetProperty("Result").GetValue(task);
+            foreach (var item in list)
+            {
+                var type = item.GetType();
+                var cookieName = (string)type.GetProperty("Name").GetValue(item);
+                var domain = (string)type.GetProperty("Domain").GetValue(item);
+                if (cookieName == name && domain == Host)
+                {
+                    return (string)type.GetProperty("Value").GetValue(item);
+                }
+            }
+
+            return null;
+        }
+
+        private void RapidOpenReadClose(string user)
+        {
+            var failed = 0;
+            var firstDetail = string.Empty;
+            for (var i = 1; i <= 20; i++)
+            {
+                string viewValue;
+                using (var view = api.WebViews.CreateOffscreenView())
+                {
+                    viewValue = view.GetCookies().FirstOrDefault(a => a.Name == "session" && a.Domain == Host)?.Value;
+                }
+
+                var fileValue = FileValue("session");
+                if (viewValue != user || fileValue != user)
+                {
+                    failed++;
+                    if (string.IsNullOrEmpty(firstDetail))
+                    {
+                        firstDetail = $"run {i}: view={viewValue ?? "none"}, file={fileValue ?? "none"}";
+                    }
+                }
+            }
+
+            Write($"INFO rapid open/read/close: {failed}/20 failed" + (failed > 0 ? $" ({firstDetail})" : string.Empty));
+            Check("20 rapid open/read/close views keep the session cookie in view and file", failed == 0,
+                $"{failed}/20 failed ({firstDetail})");
+            Expect("after 20 rapid views, the store still says who is signed in", user, null);
+            var finalFile = FileValue("session");
+            Check("after 20 rapid views, the session cookie is still in the encrypted file",
+                finalFile == user, finalFile ?? "none");
         }
 
         /// <summary>A cookie of the browser of Atrio, asked to it directly: with the option on there are no views of it.</summary>

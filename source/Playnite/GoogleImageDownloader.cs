@@ -54,6 +54,7 @@ namespace Playnite
 
         public GoogleImageDownloader()
         {
+            CefTools.EnsureInitialized();
             webView = new OffscreenWebView(new WebViewSettings
             {
                 PassResourceContentStreamToCallback = true,

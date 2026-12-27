@@ -30,7 +30,22 @@ namespace Playnite.WebView
         private static volatile bool windowsOn;
         private static volatile char activeSide = 'C';
 
-        public static SessionMirror Mirror => mirror.Value;
+        internal static ICookieJar CefJarOverride { get; set; }
+        internal static ProtectedCookieJar FileJarOverride { get; set; }
+        internal static string PassedPathOverride { get; set; }
+        internal static Action<bool> TransferOverride { get; set; }
+        internal static Func<bool> WindowsAvailabilityOverride { get; set; }
+        internal static SessionMirror MirrorOverride { get; set; }
+
+        private static ICookieJar CurrentCefJar => CefJarOverride ?? cefJar;
+        private static ProtectedCookieJar CurrentFileJar => FileJarOverride ?? DurableSessions.File;
+        private static string CurrentPassedPath => PassedPathOverride ?? DurableSessions.PassedPath;
+        private static SessionMirror CurrentMirror => MirrorOverride ?? mirror.Value;
+
+        public static SessionMirror Mirror => CurrentMirror;
+
+        /// <summary>Whether the one-time passing of store sessions from Chromium to Atrio's file has already succeeded.</summary>
+        internal static bool HasPassed => File.Exists(CurrentPassedPath);
 
         /// <summary>From now on, turning the Windows browser on or off takes the sessions along.</summary>
         public static void Watch(PlayniteSettings settings)
@@ -55,13 +70,18 @@ namespace Playnite.WebView
 
         private static void Switched(bool toWindows)
         {
-            if (!WebViewFactory.IsWindowsBrowserAvailable())
+            if (!(WindowsAvailabilityOverride?.Invoke() ?? WebViewFactory.IsWindowsBrowserAvailable()))
             {
                 return;
             }
 
             if (toWindows)
             {
+                if (activeSide == 'C' && !HasPassed)
+                {
+                    CefTools.EnsureInitialized();
+                }
+
                 transfer = transfer.ContinueWith(_ =>
                 {
                     TurnOn(true);
@@ -70,15 +90,22 @@ namespace Playnite.WebView
             }
             else
             {
+                // Chromium must be initialized on the window thread before queueing the background transfer,
+                // never from inside the transfer task where Wait() could be blocking the window thread.
+                CefTools.EnsureInitialized();
                 transfer = transfer.ContinueWith(_ =>
                 {
                     // While the file still serves, the view brings what the Windows browser got new into it.
                     var wasFile = activeSide == 'F';
                     Transfer(false);
-                    if (wasFile)
+                    if (wasFile && CefTools.IsInitialized)
                     {
-                        Replay(DurableSessions.File, cefJar, 'C', true);
+                        Replay(CurrentFileJar, CurrentCefJar, 'C', true);
                         SwitchToCef();
+                    }
+                    else if (wasFile)
+                    {
+                        logger.Warn("Chromium could not be initialized when switching the stores back to it.");
                     }
                 }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             }
@@ -94,7 +121,7 @@ namespace Playnite.WebView
                 {
                     // The file's picture is not moved here: the mirror still has to see these as the file's
                     // changes and pass them on to the Windows browser (overwriting what it kept from before).
-                    Replay(cefJar, DurableSessions.File, 'F', false);
+                    Replay(CurrentCefJar, CurrentFileJar, 'F', false);
                 }
 
                 Mirror.Activate();
@@ -126,10 +153,16 @@ namespace Playnite.WebView
 
                 try
                 {
-                    if (File.Exists(DurableSessions.PassedPath))
+                    if (File.Exists(CurrentPassedPath))
                     {
                         SwitchToFile();
                         return true;
+                    }
+
+                    if (!CefTools.IsInitialized)
+                    {
+                        logger.Warn("The sessions of the stores could not be passed yet: the browser of Atrio is not running.");
+                        return false;
                     }
 
                     var fromCef = CefCookieJar.ReadAllAsync().GetAwaiter().GetResult();
@@ -139,7 +172,7 @@ namespace Playnite.WebView
                         return false;
                     }
 
-                    if (!FillFile(DurableSessions.File, fromCef, WritePassedMark))
+                    if (!FillFile(CurrentFileJar, fromCef, WritePassedMark))
                     {
                         return false;
                     }
@@ -215,13 +248,14 @@ namespace Playnite.WebView
 
         private static void WritePassedMark()
         {
-            var folder = Path.GetDirectoryName(DurableSessions.PassedPath);
+            var passedPath = CurrentPassedPath;
+            var folder = Path.GetDirectoryName(passedPath);
             if (!string.IsNullOrEmpty(folder))
             {
                 Directory.CreateDirectory(folder);
             }
 
-            var temp = DurableSessions.PassedPath + ".tmp";
+            var temp = passedPath + ".tmp";
             using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 var text = System.Text.Encoding.UTF8.GetBytes("1\n");
@@ -229,25 +263,25 @@ namespace Playnite.WebView
                 file.Flush(true);
             }
 
-            if (File.Exists(DurableSessions.PassedPath))
+            if (File.Exists(passedPath))
             {
-                File.Replace(temp, DurableSessions.PassedPath, null);
+                File.Replace(temp, passedPath, null);
             }
             else
             {
-                File.Move(temp, DurableSessions.PassedPath);
+                File.Move(temp, passedPath);
             }
         }
 
         private static void SwitchToFile()
         {
-            Mirror.SwitchBundled(DurableSessions.File, 'F');
+            Mirror.SwitchBundled(CurrentFileJar, 'F');
             activeSide = 'F';
         }
 
         private static void SwitchToCef()
         {
-            Mirror.SwitchBundled(cefJar, 'C');
+            Mirror.SwitchBundled(CurrentCefJar, 'C');
             activeSide = 'C';
         }
 
@@ -338,6 +372,12 @@ namespace Playnite.WebView
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Transfer(bool toWindows)
         {
+            if (TransferOverride != null)
+            {
+                TransferOverride(toWindows);
+                return;
+            }
+
             try
             {
                 var environment = new WindowsBrowserEnvironment(PlaynitePaths.StoreBrowserPath) { Sessions = Mirror };
@@ -419,7 +459,7 @@ namespace Playnite.WebView
             {
                 try
                 {
-                    DurableSessions.File.SaveAsync().GetAwaiter().GetResult();
+                    CurrentFileJar.SaveAsync().GetAwaiter().GetResult();
                 }
                 catch (Exception e) when (!(e is OutOfMemoryException))
                 {
@@ -434,6 +474,7 @@ namespace Playnite.WebView
             try
             {
                 WindowsWebView.SyncOpenViews();
+                WindowsWebView.ReleaseKeepAlive();
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {

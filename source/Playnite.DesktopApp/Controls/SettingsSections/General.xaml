@@ -60,8 +60,14 @@
             <TextBlock Margin="0,2,0,0" TextWrapping="Wrap"
                        Text="{DynamicResource LOCAtrioStoreWindowsBrowserHint}" />
             <TextBlock Margin="0,2,0,0" TextWrapping="Wrap"
-                       Text="{DynamicResource LOCAtrioStoreWindowsBrowserUnavailable}"
-                       Visibility="{Binding StoreWindowsBrowserAvailable, Converter={StaticResource InvertedBooleanToVisibilityConverter}}" />
+                       Visibility="{Binding StoreWindowsBrowserAvailable, Converter={StaticResource InvertedBooleanToVisibilityConverter}}">
+                <Run Text="{DynamicResource LOCAtrioStoreWindowsBrowserUnavailable}" />
+                <Run Text=" " />
+                <Hyperlink Command="{x:Static pcmd:GlobalCommands.NavigateUrlCommand}"
+                           CommandParameter="https://developer.microsoft.com/microsoft-edge/webview2/">
+                    <Run Text="{DynamicResource LOCAtrioStoreWindowsBrowserDownload}" />
+                </Hyperlink>
+            </TextBlock>
         </StackPanel>
 
         <StackPanel Orientation="Horizontal" Margin="5,15,5,0">

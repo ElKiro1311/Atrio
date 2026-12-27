@@ -8,16 +8,83 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace Playnite
 {
     public class CefTools
     {
         private static ILogger logger = LogManager.GetLogger();
-        public static bool IsInitialized { get; private set; }
+        private static readonly object initLock = new object();
+        private static bool traceLogs;
+        private static volatile bool isInitialized;
+        private static volatile bool attempted;
+        internal static Action<bool> InitializeActionForTest { get; set; }
+        internal static System.Windows.Threading.Dispatcher DispatcherForTest { get; set; }
 
+        public static bool IsInitialized
+        {
+            get => isInitialized;
+            private set => isInitialized = value;
+        }
+
+        /// <summary>Remembers the trace setting for when Chromium is actually needed.</summary>
+        public static void Prepare(bool traceLogsEnabled)
+        {
+            traceLogs = traceLogsEnabled;
+        }
+
+        /// <summary>
+        /// Starts the bundled Chromium browser if it is not running yet. Always runs on the application's UI thread,
+        /// as CefSharp requires. Returns whether it is initialized after the call. Once an attempt has finished
+        /// (succeeded or failed), returns immediately from any thread without touching the UI dispatcher.
+        /// </summary>
+        public static bool EnsureInitialized()
+        {
+            if (isInitialized || attempted)
+            {
+                return isInitialized;
+            }
+
+            var dispatcher = DispatcherForTest ?? Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                return dispatcher.Invoke(EnsureInitialized);
+            }
+
+            lock (initLock)
+            {
+                if (isInitialized || attempted)
+                {
+                    return isInitialized;
+                }
+
+                attempted = true;
+                try
+                {
+                    if (InitializeActionForTest != null)
+                    {
+                        InitializeActionForTest(traceLogs);
+                    }
+                    else
+                    {
+                        ConfigureCef(traceLogs);
+                    }
+                }
+                catch (Exception exc)
+                {
+                    logger.Error(exc, "Failed to initialize CEF on demand.");
+                    isInitialized = false;
+                }
+
+                return isInitialized;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void ConfigureCef(bool traceLogsEnabled)
         {
             FileSystem.CreateDirectory(PlaynitePaths.BrowserCachePath);

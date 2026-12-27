@@ -49,7 +49,7 @@ namespace Playnite.FullscreenApp.Windows
         /// <summary>Opens the page in the browser of the mode for the couch. False when it can't be shown.</summary>
         public static bool Open(string url)
         {
-            if (!CefTools.IsInitialized || url.IsNullOrEmpty())
+            if (url.IsNullOrEmpty() || !CefTools.EnsureInitialized())
             {
                 return false;
             }

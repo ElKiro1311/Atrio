@@ -22,9 +22,13 @@ namespace Playnite.WebView
         {
             appSettings = settings;
             WindowsCreator = (viewSettings, offscreen) => new WindowsWebView(WindowsEnvironment(), viewSettings, offscreen);
-            CefCreator = (viewSettings, offscreen) => offscreen
-                ? (IWebView)new OffscreenWebView(viewSettings)
-                : new WebView(viewSettings, appSettings.UseCompositionWebViewRenderer);
+            CefCreator = (viewSettings, offscreen) =>
+            {
+                CefTools.EnsureInitialized();
+                return offscreen
+                    ? (IWebView)new OffscreenWebView(viewSettings)
+                    : new WebView(viewSettings, appSettings.UseCompositionWebViewRenderer);
+            };
         }
 
         /// <summary>How a store view is made when the browser of Windows serves the stores. Replaced in tests.</summary>

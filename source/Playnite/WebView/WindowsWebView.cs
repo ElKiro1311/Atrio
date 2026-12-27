@@ -179,6 +179,59 @@ namespace Playnite.WebView
         }
     }
 
+    /// <summary>
+    /// Tracks whether the Windows browser was left with no open page and no keep-alive view already created,
+    /// so the next view starts a new session life instead of treating dropped session cookies as a sign-out.
+    /// </summary>
+    internal sealed class BrowserLifeTracker
+    {
+        private int openViews;
+        private bool keepAliveAlive;
+        private bool lifeEnded;
+
+        public long Life { get; private set; }
+
+        public bool OnViewOpening()
+        {
+            var started = lifeEnded || (openViews == 0 && !keepAliveAlive);
+            if (started)
+            {
+                Life++;
+                lifeEnded = false;
+            }
+
+            openViews++;
+            return started;
+        }
+
+        public void OnViewClosed()
+        {
+            if (openViews > 0)
+            {
+                openViews--;
+            }
+
+            if (openViews == 0 && !keepAliveAlive)
+            {
+                lifeEnded = true;
+            }
+        }
+
+        public void OnKeepAliveCreated()
+        {
+            keepAliveAlive = true;
+        }
+
+        public void OnKeepAliveClosed()
+        {
+            keepAliveAlive = false;
+            if (openViews == 0)
+            {
+                lifeEnded = true;
+            }
+        }
+    }
+
     public class WindowsWebView : IWebView
     {
         private const int LoadTimeout = 20000;      // the same as the Chromium view
@@ -217,7 +270,12 @@ namespace Playnite.WebView
 
         // Browser thread only.
         private static readonly List<WindowsWebView> open = new List<WindowsWebView>();
-        private static long life;
+        private static readonly BrowserLifeTracker lifeTracker = new BrowserLifeTracker();
+        private const int KeepAliveSeconds = 30;
+        private static CoreWebView2Controller keepAliveController;
+        private static bool creatingKeepAlive;
+        private static DispatcherTimer keepAliveTimer;
+        private static bool shuttingDown;
 
         private WindowsWebViewWindow window;
         private volatile string lastAddress = string.Empty;
@@ -269,14 +327,12 @@ namespace Playnite.WebView
             controller = await environment.CreateCoreWebView2ControllerAsync(offscreen ? messageOnlyParent : surface);
             controller.Bounds = new System.Drawing.Rectangle(0, 0, 1366, 768);      // the size of the Chromium off-screen view
             core = controller.CoreWebView2;
-            // With no other page open the browser had dropped its cookies of the session, even if its process is still
-            // the same one.
-            if (open.Count == 0)
-            {
-                life++;
-            }
-
+            // With no other page open and no keep-alive controller already alive, the browser may have dropped its
+            // session cookies even if a keep-alive view was still being created.
+            StopKeepAliveTimer();
+            lifeTracker.OnViewOpening();
             open.Add(this);
+            EnsureKeepAliveLater(environment);
 
             var options = core.Settings;
             // The Chromium view only honours this setting off screen.
@@ -372,7 +428,7 @@ namespace Playnite.WebView
 
             try
             {
-                await factory.Sessions.SyncAsync(new WindowsCookieJar(core.CookieManager), (life << 32) | core.BrowserProcessId);
+                await factory.Sessions.SyncAsync(new WindowsCookieJar(core.CookieManager), (lifeTracker.Life << 32) | core.BrowserProcessId);
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {
@@ -397,6 +453,113 @@ namespace Playnite.WebView
 
                     return true;
                 });
+            }
+        }
+
+        /// <summary>Closes the hidden keep-alive view immediately so shutdown is never delayed.</summary>
+        internal static void ReleaseKeepAlive()
+        {
+            if (!BrowserThread.IsStarted)
+            {
+                return;
+            }
+
+            BrowserThread.Call(() =>
+            {
+                shuttingDown = true;
+                CloseKeepAlive();
+            });
+        }
+
+        private static void EnsureKeepAliveLater(CoreWebView2Environment environment)
+        {
+            if (keepAliveController != null || creatingKeepAlive || shuttingDown)
+            {
+                return;
+            }
+
+            creatingKeepAlive = true;
+            BrowserThread.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+            {
+                try
+                {
+                    if (shuttingDown || keepAliveController != null)
+                    {
+                        return;
+                    }
+
+                    var created = await environment.CreateCoreWebView2ControllerAsync(messageOnlyParent);
+                    if (shuttingDown || keepAliveController != null)
+                    {
+                        created.Close();
+                    }
+                    else
+                    {
+                        created.IsVisible = false;
+                        keepAliveController = created;
+                        lifeTracker.OnKeepAliveCreated();
+                        if (open.Count == 0)
+                        {
+                            StartKeepAliveTimer();
+                        }
+                    }
+                }
+                catch (Exception e) when (!(e is OutOfMemoryException))
+                {
+                    logger.Warn(e, "Could not create the keep-alive view for the Windows browser.");
+                }
+                finally
+                {
+                    creatingKeepAlive = false;
+                }
+            }));
+        }
+
+        private static void StopKeepAliveTimer()
+        {
+            keepAliveTimer?.Stop();
+        }
+
+        private static void StartKeepAliveTimer()
+        {
+            if (shuttingDown || keepAliveController == null)
+            {
+                return;
+            }
+
+            if (keepAliveTimer == null)
+            {
+                keepAliveTimer = new DispatcherTimer(DispatcherPriority.Background, BrowserThread.Dispatcher)
+                {
+                    Interval = TimeSpan.FromSeconds(KeepAliveSeconds)
+                };
+                keepAliveTimer.Tick += (s, e) =>
+                {
+                    keepAliveTimer.Stop();
+                    if (open.Count == 0)
+                    {
+                        CloseKeepAlive();
+                    }
+                };
+            }
+
+            keepAliveTimer.Stop();
+            keepAliveTimer.Start();
+        }
+
+        private static void CloseKeepAlive()
+        {
+            StopKeepAliveTimer();
+            var controller = keepAliveController;
+            keepAliveController = null;
+            lifeTracker.OnKeepAliveClosed();
+            try
+            {
+                controller?.Close();
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                logger.Warn(e, "Could not close the keep-alive view for the Windows browser.");
             }
         }
 
@@ -1147,11 +1310,24 @@ namespace Playnite.WebView
             BrowserThread.Call(() =>
             {
                 open.Remove(this);
+                lifeTracker.OnViewClosed();
                 CompleteWaiters(all: true);
                 controller?.Close();
                 if (surface != IntPtr.Zero)
                 {
                     NativeChildWindow.DestroyWindow(surface);
+                }
+
+                if (open.Count == 0)
+                {
+                    if (shuttingDown)
+                    {
+                        CloseKeepAlive();
+                    }
+                    else
+                    {
+                        StartKeepAliveTimer();
+                    }
                 }
             });
         }

@@ -35,15 +35,69 @@ namespace Playnite.WebView
 
         public Task SaveAsync() => Cef.GetGlobalCookieManager().FlushStoreAsync();
 
-        /// <summary>Every cookie, null while the browser of Atrio isn't running.</summary>
-        public static async Task<List<BridgeCookie>> ReadAllAsync()
+        /// <summary>Every cookie, null while the browser of Atrio isn't running or doesn't answer in time.</summary>
+        public static async Task<List<BridgeCookie>> ReadAllAsync(int timeoutMs = 15000)
         {
             if (!Cef.IsInitialized.GetValueOrDefault())
             {
                 return null;
             }
 
-            var cookies = await Cef.GetGlobalCookieManager().VisitAllCookiesAsync();
+            var deadline = timeoutMs > 0 ? DateTime.UtcNow.AddMilliseconds(timeoutMs) : DateTime.MaxValue;
+            int RemainingMs()
+            {
+                if (timeoutMs <= 0)
+                {
+                    return 0;
+                }
+
+                var left = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                return left > 0 ? left : 0;
+            }
+
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ICookieManager manager;
+            using (var callback = new CookieManagerReadyCallback(() => ready.TrySetResult(true)))
+            {
+                manager = Cef.GetGlobalCookieManager(callback);
+                if (manager == null)
+                {
+                    logger.Warn("The global cookie manager of Atrio is not available yet.");
+                    return null;
+                }
+
+                if (timeoutMs > 0)
+                {
+                    var left = RemainingMs();
+                    if (left <= 0 || await Task.WhenAny(ready.Task, Task.Delay(left)).ConfigureAwait(false) != ready.Task)
+                    {
+                        logger.Warn($"The cookie store of Atrio did not become ready within {timeoutMs} ms.");
+                        return null;
+                    }
+                }
+                else
+                {
+                    await ready.Task.ConfigureAwait(false);
+                }
+            }
+
+            var visitTask = manager.VisitAllCookiesAsync();
+            if (timeoutMs > 0)
+            {
+                var left = RemainingMs();
+                if (left <= 0 || await Task.WhenAny(visitTask, Task.Delay(left)).ConfigureAwait(false) != visitTask)
+                {
+                    logger.Warn($"Reading cookies from the browser of Atrio timed out after {timeoutMs} ms.");
+                    return null;
+                }
+            }
+
+            var cookies = await visitTask.ConfigureAwait(false);
+            if (cookies == null)
+            {
+                return null;
+            }
+
             return cookies.Select(a => new BridgeCookie
             {
                 Name = a.Name,
@@ -55,6 +109,28 @@ namespace Playnite.WebView
                 Secure = a.Secure,
                 SameSite = a.SameSite == CefSameSite.NoRestriction ? 1 : a.SameSite == CefSameSite.LaxMode ? 2 : a.SameSite == CefSameSite.StrictMode ? 3 : 0
             }).ToList();
+        }
+
+        private sealed class CookieManagerReadyCallback : ICompletionCallback
+        {
+            private readonly Action onComplete;
+
+            public CookieManagerReadyCallback(Action onComplete)
+            {
+                this.onComplete = onComplete;
+            }
+
+            public bool IsDisposed { get; private set; }
+
+            public void OnComplete()
+            {
+                onComplete?.Invoke();
+            }
+
+            public void Dispose()
+            {
+                IsDisposed = true;
+            }
         }
 
         /// <summary>A cookie without HttpOnly can't replace one that has it: the second try keeps it.</summary>

@@ -1479,7 +1479,7 @@ namespace Playnite.DesktopApp.ViewModels
         /// <summary>Opens an address in the browser of Atrio, whatever is chosen for the links.</summary>
         public bool OpenInBrowser(string url)
         {
-            if (!CefTools.IsInitialized || browserItem == null)
+            if (browserItem == null)
             {
                 return false;
             }
