@@ -1,8 +1,7 @@
-using CefSharp;
-using CefSharp.Wpf;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Playnite.Atrio;
+using Playnite.Commands;
 using Playnite.Common;
 using Playnite.DesktopApp.Atrio;
 using Playnite.SDK;
@@ -13,7 +12,10 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Playnite.DesktopApp.ViewModels
@@ -21,15 +23,14 @@ namespace Playnite.DesktopApp.ViewModels
     /// <summary>
     /// The browser of Atrio. It is a page of the application, next to the others, and it shares its
     /// sessions with the views used to connect the stores. It runs on the engine of Edge that Windows brings, which
-    /// plays the videos of the stores with their sound and carries extensions; without it, on the engine of the
-    /// rest of Atrio.
+    /// plays the videos of the stores with their sound and carries extensions; without it, the page says so and
+    /// links to where Microsoft offers it.
     /// </summary>
     public class BrowserViewModel : ObservableObject
     {
         private static readonly ILogger logger = LogManager.GetLogger();
         private readonly DesktopAppViewModel main;
         private FrameworkElement browser;
-        private ChromiumWebBrowser chromium;
         private WebView2 edge;
         private Task edgeReady;
         private bool edgeStarted;
@@ -38,6 +39,7 @@ namespace Playnite.DesktopApp.ViewModels
         private readonly DispatcherTimer cookieHeartbeat;
         private bool visitedSteam;
         private bool shown;
+        private bool restarted;
 
         // While nobody sees the page (another tab, the window minimized or in the tray) the engine of Windows draws
         // nothing of it and, a while later, the page is suspended: it takes no processor and Windows gets its memory
@@ -126,54 +128,55 @@ namespace Playnite.DesktopApp.ViewModels
                 }
                 catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                 {
-                    logger.Error(e, "Failed to create the browser of Edge, the other engine takes its place.");
+                    logger.Error(e, "Failed to create the browser of Edge.");
                     edge = null;
                     edgeReady = null;
                 }
             }
 
-            return CreateChromium();
+            return CreateNotice("LOCAtrioBrowserUnavailable");
         }
 
-        private ChromiumWebBrowser CreateChromium()
+        /// <summary>What takes the place of the page. Without the engine, with the link to where Microsoft offers it.</summary>
+        private FrameworkElement CreateNotice(string text)
         {
-            CefTools.EnsureInitialized();
-            var view = new ChromiumWebBrowser
+            var message = new TextBlock
             {
-                RequestHandler = new InAppBrowserRequestHandler(),
-                LifeSpanHandler = new InAppBrowserLifeSpanHandler(),
-                DownloadHandler = new InAppBrowserDownloadHandler()
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 16,
+                TextAlignment = TextAlignment.Center,
+                Foreground = Brushes.White
             };
-
-            view.IsBrowserInitializedChanged += (_, e) =>
+            message.Inlines.Add(new Run(ResourceProvider.GetString(text)));
+            if (text == "LOCAtrioBrowserUnavailable")
             {
-                if (e.NewValue is bool initialized && initialized)
+                message.Inlines.Add(new LineBreak());
+                message.Inlines.Add(new LineBreak());
+                message.Inlines.Add(new Hyperlink(new Run(ResourceProvider.GetString("LOCAtrioStoreWindowsBrowserDownload")))
                 {
-                    InAppBrowserLanguage.Apply(view, main.AppSettings.Language);
-                    if (AtrioInfo.BrowserMuted(!shown))
+                    Command = GlobalCommands.NavigateUrlCommand,
+                    CommandParameter = "https://developer.microsoft.com/microsoft-edge/webview2/"
+                });
+            }
+
+            return new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(27, 40, 56)),
+                Padding = new Thickness(40),
+                Child = new Grid
+                {
+                    Children =
                     {
-                        view.GetBrowserHost()?.SetAudioMuted(true);
+                        new StackPanel
+                        {
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            MaxWidth = 640,
+                            Children = { message }
+                        }
                     }
                 }
             };
-
-            view.AddressChanged += (_, e) => OnAddress(e.NewValue as string);
-            view.PreviewMouseDown += (_, e) =>
-            {
-                if (e.ChangedButton == MouseButton.XButton1 && view.CanGoBack)
-                {
-                    view.Back();
-                    e.Handled = true;
-                }
-                else if (e.ChangedButton == MouseButton.XButton2 && view.CanGoForward)
-                {
-                    view.Forward();
-                    e.Handled = true;
-                }
-            };
-
-            chromium = view;
-            return view;
         }
 
         private WebView2 CreateEdge()
@@ -192,19 +195,37 @@ namespace Playnite.DesktopApp.ViewModels
             }
             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
             {
-                logger.Error(e, "Failed to start the browser of Edge, the other engine takes its place.");
-                FallBackToChromium();
+                logger.Error(e, "Failed to start the browser of Edge.");
+                if (edge == view)
+                {
+                    ReplaceEdge(CreateNotice(restarted ? "LOCAtrioBrowserCrashed" : "LOCAtrioBrowserUnavailable"));
+                }
             }
         }
 
-        /// <summary>The page goes on with the engine of the rest of Atrio, where it was going.</summary>
-        private void FallBackToChromium()
+        /// <summary>The engine starts again once; if it goes a second time, the page says so.</summary>
+        private void OnEdgeExited(WebView2 view)
         {
-            if (edge == null)
+            if (edge != view)
             {
                 return;
             }
 
+            if (restarted)
+            {
+                ReplaceEdge(CreateNotice("LOCAtrioBrowserCrashed"));
+                return;
+            }
+
+            restarted = true;
+            logger.Info("Starting the browser of Edge again.");
+            EdgeBrowser.ForgetEnvironment();
+            ReplaceEdge(null);
+        }
+
+        /// <summary>Puts something else where the failed view was: a notice, or (null) a new view.</summary>
+        private void ReplaceEdge(FrameworkElement replacement)
+        {
             var failed = edge;
             edge = null;
             edgeReady = null;
@@ -213,7 +234,7 @@ namespace Playnite.DesktopApp.ViewModels
             downloads.Clear();
             cookieTimer.Stop();
             cookieHeartbeat.Stop();
-            browser = CreateChromium();
+            browser = replacement ?? CreateBrowser();
             OnPropertyChanged(nameof(Browser));
             OnPropertyChanged(nameof(UsesEdge));
             try
@@ -223,11 +244,6 @@ namespace Playnite.DesktopApp.ViewModels
             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
             {
                 logger.Debug(e, "Failed to close the browser of Edge.");
-            }
-
-            if (!Address.IsNullOrEmpty())
-            {
-                chromium.Address = Address;
             }
         }
 
@@ -258,7 +274,8 @@ namespace Playnite.DesktopApp.ViewModels
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited &&
                     Application.Current?.Dispatcher.HasShutdownStarted == false)
                 {
-                    FallBackToChromium();
+                    // Not from inside the event: the view that raised it goes away.
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() => OnEdgeExited(view)));
                 }
             };
 
@@ -380,7 +397,7 @@ namespace Playnite.DesktopApp.ViewModels
 
             await cookies.SyncAsync(core.CookieManager);
 
-            // The engine could have failed meanwhile, and the other one took its place.
+            // The engine could have failed meanwhile, and another view or a notice took its place.
             if (edge != view)
             {
                 return;
@@ -527,12 +544,6 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void Navigate(string url)
         {
-            if (chromium != null)
-            {
-                chromium.LoadUrl(url);
-                return;
-            }
-
             var core = GetCore();
             if (core != null)
             {
@@ -552,18 +563,11 @@ namespace Playnite.DesktopApp.ViewModels
             Address = url;
             pageWanted = url;
             var view = Browser;
-            if (chromium != null)
+            // Before the engine is ready, it opens Address when it is.
+            var core = GetCore();
+            if (core != null)
             {
-                chromium.Address = url;
-            }
-            else
-            {
-                // Before the engine is ready, it opens Address when it is.
-                var core = GetCore();
-                if (core != null)
-                {
-                    TryNavigate(core, url);
-                }
+                TryNavigate(core, url);
             }
 
             view.Focus();
@@ -628,11 +632,6 @@ namespace Playnite.DesktopApp.ViewModels
         {
             try
             {
-                if (chromium?.IsBrowserInitialized == true)
-                {
-                    chromium.GetBrowserHost()?.SetAudioMuted(AtrioInfo.BrowserMuted(muted));
-                }
-
                 var core = GetCore();
                 if (core != null)
                 {
@@ -741,12 +740,6 @@ namespace Playnite.DesktopApp.ViewModels
             if (core != null)
             {
                 return await core.ExecuteScriptAsync(script);
-            }
-
-            if (chromium != null)
-            {
-                var result = await chromium.EvaluateScriptAsync(script);
-                return result.Success ? Playnite.Common.Serialization.ToJson(result.Result) : "error: " + result.Message;
             }
 
             return null;

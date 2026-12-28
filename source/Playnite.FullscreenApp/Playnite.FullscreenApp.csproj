@@ -72,6 +72,7 @@
     <PackageReference Include="Expression.Blend.Sdk" version="1.0.2" />
     <PackageReference Include="LargeAddressAware" version="1.0.6" />
     <PackageReference Include="MathConverter" version="2.2.1" />
+    <PackageReference Include="Microsoft.Web.WebView2" version="1.0.4191.47" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" version="1.1.39" />
     <PackageReference Include="Playnite.Deps" version="10.56.0" />
     <PackageReference Include="Prism.Core" version="6.3.0" />

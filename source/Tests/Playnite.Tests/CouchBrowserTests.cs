@@ -1,6 +1,13 @@
 using NUnit.Framework;
 using Playnite.Atrio;
+using Playnite.Input;
+using Playnite.SDK.Events;
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
 using System.Windows;
+using System.Windows.Input;
 
 namespace Playnite.Tests
 {
@@ -62,6 +69,64 @@ namespace Playnite.Tests
             Assert.AreEqual(3.8, CouchBrowser.GetStartZoom(2), 0.001, "4K without scaling reads like 1080");
             Assert.AreEqual(2.2, CouchBrowser.GetStartZoom(1.5), 0.001);
             Assert.AreEqual(5, CouchBrowser.GetStartZoom(8));
+        }
+
+        /// <summary>
+        /// While the page of the browser holds the keyboard WPF has no active source, as in this test. The buttons
+        /// still have to reach whoever listens for Guide and View + Menu, but only with a browser open.
+        /// </summary>
+        [Test, Apartment(ApartmentState.STA)]
+        public void GuideGetsThePadWhileAPageHoldsTheKeyboardTest()
+        {
+            var previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new AtOnce());
+            try
+            {
+                var controllers = new GameControllerManager(InputManager.Current);
+                Assert.IsNull(InputManager.Current.PrimaryKeyboardDevice.ActiveSource, "this test needs WPF without the keyboard");
+
+                var send = typeof(GameControllerManager).GetMethod("SendControllerInput", BindingFlags.Instance | BindingFlags.NonPublic);
+                Action<ControllerInput, bool> pad = (button, pressed) => send.Invoke(controllers, new object[] { button, pressed, null });
+                var seen = new List<string>();
+                controllers.ButtonChanged += (_, e) => seen.Add($"guide {e.Button} {e.State}");
+
+                // Without a browser nothing changes: Atrio doesn't hold the keyboard and nobody gets the button.
+                pad(ControllerInput.Guide, false);
+                CollectionAssert.IsEmpty(seen);
+
+                Action<ControllerInput, bool> browser = (button, pressed) => seen.Add($"browser {button} {pressed}");
+                controllers.InputWithoutKeyboard += browser;
+                pad(ControllerInput.Back, true);
+                pad(ControllerInput.Guide, false);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "browser Back True", "guide Back Pressed", "browser Guide False", "guide Guide Released"
+                }, seen);
+
+                // With a game in front only the guide gets it: the window of the browser is not the active one.
+                seen.Clear();
+                controllers.StandardProcessingEnabled = false;
+                pad(ControllerInput.Start, true);
+                CollectionAssert.AreEqual(new[] { "guide Start Pressed" }, seen);
+
+                // The browser is closed again.
+                seen.Clear();
+                controllers.StandardProcessingEnabled = true;
+                controllers.InputWithoutKeyboard -= browser;
+                pad(ControllerInput.Back, false);
+                CollectionAssert.IsEmpty(seen);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        }
+
+        /// <summary>What is posted runs at once, so the test sees it on the next line.</summary>
+        private class AtOnce : SynchronizationContext
+        {
+            public override void Post(SendOrPostCallback callback, object state) => callback(state);
+            public override void Send(SendOrPostCallback callback, object state) => callback(state);
         }
 
         [Test]

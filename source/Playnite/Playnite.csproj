@@ -16,6 +16,7 @@
     <InternalsVisibleTo Include="Playnite.Tests" />
     <InternalsVisibleTo Include="AtrioTests" />
     <InternalsVisibleTo Include="Playnite.DesktopApp" />
+    <InternalsVisibleTo Include="Playnite.FullscreenApp" />
   </ItemGroup>
 
   <ItemGroup>

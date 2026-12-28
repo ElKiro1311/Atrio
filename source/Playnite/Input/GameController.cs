@@ -80,6 +80,13 @@ namespace Playnite.Input
         public bool SimulateAllKeys { get; set; } = false;
         public bool StandardProcessingEnabled { get; set; } = true;
 
+        /// <summary>
+        /// Buttons that WPF can't route because none of its elements has the keyboard: it happens while the page of a
+        /// browser holds it. Raised on the thread of the window; whoever listens checks that its window is the active one.
+        /// ButtonChanged only gets these buttons while somebody listens here.
+        /// </summary>
+        internal event Action<ControllerInput, bool> InputWithoutKeyboard;
+
         public event EventHandler<OnControllerButtonStateChangedArgs> ButtonChanged;
         public event EventHandler<OnControllerConnectedArgs> ControllerConnected;
         public event EventHandler<OnControllerDisconnectedArgs> ControllerDisconnected;
@@ -213,11 +220,8 @@ namespace Playnite.Input
 
         public readonly List<LoadedGameController> Controllers = new List<LoadedGameController>();
 
-        public GameControllerManager(InputManager input, List<string> disabledList)
+        public GameControllerManager(InputManager input, List<string> disabledList) : this(input)
         {
-            inputManager = input;
-            context = SynchronizationContext.Current;
-
             for (int i = 0; i < SDL_NumJoysticks(); i++)
             {
                 if (SDL_IsGameController(i) == SDL_bool.SDL_TRUE)
@@ -225,6 +229,13 @@ namespace Playnite.Input
                     AddController(i, disabledList);
                 }
             }
+        }
+
+        /// <summary>Without looking for the pads of the computer. The tests use it this way.</summary>
+        internal GameControllerManager(InputManager input)
+        {
+            inputManager = input;
+            context = SynchronizationContext.Current;
         }
 
         public void ProcessInputs()
@@ -519,11 +530,21 @@ namespace Playnite.Input
                 {
                     if (InputManager.Current.PrimaryKeyboardDevice?.ActiveSource == null)
                     {
-                        return;
-                    }
+                        // Atrio doesn't hold the keyboard. A window whose page does takes the button itself, and then
+                        // it goes on to ButtonChanged like any other: Guide and View + Menu work from the page too.
+                        var pageWindow = InputWithoutKeyboard;
+                        if (pageWindow == null)
+                        {
+                            return;
+                        }
 
-                    var args = new GameControllerInputEventArgs(Key.None, pressed ? ControllerInputState.Pressed : ControllerInputState.Released, button);
-                    inputManager.ProcessInput(args);
+                        pageWindow(button, pressed);
+                    }
+                    else
+                    {
+                        var args = new GameControllerInputEventArgs(Key.None, pressed ? ControllerInputState.Pressed : ControllerInputState.Released, button);
+                        inputManager.ProcessInput(args);
+                    }
                 }
 
                 controllerButtonStateChangedArgs.Controller = controller;

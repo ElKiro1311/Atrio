@@ -1487,6 +1487,14 @@ namespace Playnite.DesktopApp.ViewModels
             // A window waiting for an answer has the main one locked: this page wouldn't be reachable.
             if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
             {
+                if (!Playnite.WebView.WebViewFactory.IsWindowsBrowserAvailable())
+                {
+                    Dialogs.ShowMessage(
+                        ResourceProvider.GetString("LOCAtrioBrowserUnavailable"),
+                        ResourceProvider.GetString("LOCAtrioBrowser"));
+                    return true;
+                }
+
                 var view = App.PlayniteApiGlobal.WebViews.CreateView(1280, 800);
                 view.WindowHost.Closed += (_, __) => Application.Current?.Dispatcher.BeginInvoke(new Action(view.Dispose));
                 view.Navigate(url);

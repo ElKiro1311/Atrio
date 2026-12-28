@@ -573,5 +573,296 @@ namespace Playnite.Tests
             Assert.IsTrue(tracker.OnViewOpening(), "Opening view D after keep-alive closed with no open views must start a new life.");
             Assert.AreEqual(lifeA + 1, tracker.Life);
         }
+
+        [Test]
+        public void GoogleImageDownloaderUnavailableReturnsEmptyWithoutCrashTest()
+        {
+            var savedAvailability = GoogleImageDownloader.WindowsAvailability;
+            try
+            {
+                GoogleImageDownloader.WindowsAvailability = () => false;
+                using (var downloader = new GoogleImageDownloader())
+                {
+                    Assert.IsFalse(downloader.HasBrowser);
+                    var google = downloader.GetImages("test", SafeSearchSettings.Off).GetAwaiter().GetResult();
+                    var ddg = downloader.GetDdgImages("test");
+                    Assert.IsEmpty(google);
+                    Assert.IsEmpty(ddg);
+                }
+            }
+            finally
+            {
+                GoogleImageDownloader.WindowsAvailability = savedAvailability;
+            }
+        }
+
+        [Test]
+        public void GoogleImageDownloaderParsesRgMetaAndJsonImagesTest()
+        {
+            var savedAvailability = GoogleImageDownloader.WindowsAvailability;
+            var savedCreator = GoogleImageDownloader.ViewCreator;
+            var savedUrl = GoogleImageDownloader.GoogleSearchUrl;
+            var savedDdgUrl = GoogleImageDownloader.DdgSearchUrl;
+            var savedMarker = GoogleImageDownloader.DdgImageResultsMarker;
+            try
+            {
+                var fake = new FakeView();
+                GoogleImageDownloader.WindowsAvailability = () => true;
+                GoogleImageDownloader.GoogleSearchUrl = "http://127.0.0.1/search";
+                GoogleImageDownloader.DdgSearchUrl = "http://127.0.0.1/ddg";
+                GoogleImageDownloader.DdgImageResultsMarker = "127.0.0.1/i.js";
+                GoogleImageDownloader.ViewCreator = settings =>
+                {
+                    fake.Settings = settings;
+                    return fake;
+                };
+
+                using (var downloader = new GoogleImageDownloader())
+                {
+                    Assert.IsTrue(downloader.HasBrowser);
+
+                    // 1. Embedded Google image JSON format.
+                    fake.Source = "<html><body><script>var d=[[\"https://encrypted-tbn0.gstatic.com/images?q=1\",120,160],[\"http://127.0.0.1/img/one.png\",600,800]];</script></body></html>";
+                    var embedded = downloader.GetImages("game", SafeSearchSettings.Off).GetAwaiter().GetResult();
+                    Assert.AreEqual(1, embedded.Count);
+                    Assert.AreEqual("http://127.0.0.1/img/one.png", embedded[0].ImageUrl);
+                    Assert.AreEqual("https://encrypted-tbn0.gstatic.com/images?q=1", embedded[0].ThumbUrl);
+                    Assert.AreEqual(800u, embedded[0].Width);
+                    Assert.AreEqual(600u, embedded[0].Height);
+
+                    // 2. Classic .rg_meta format (GoogleImageDownloader checks literal ".rg_meta" in page source).
+                    fake.Source = "<html><head><style>.rg_meta{display:none}</style></head><body><div class=\"rg_meta\">{\"ow\":1024,\"oh\":768,\"ou\":\"http://127.0.0.1/img/two.jpg\",\"tu\":\"http://127.0.0.1/thumb/two.jpg\"}</div></body></html>";
+                    var rgMeta = downloader.GetImages("game", SafeSearchSettings.Off).GetAwaiter().GetResult();
+                    Assert.AreEqual(1, rgMeta.Count);
+                    Assert.AreEqual("http://127.0.0.1/img/two.jpg", rgMeta[0].ImageUrl);
+                    Assert.AreEqual(1024u, rgMeta[0].Width);
+                    Assert.AreEqual(768u, rgMeta[0].Height);
+
+                    // 3. DuckDuckGo i.js callback stream.
+                    var ddgJson = "{\"results\":[{\"width\":640,\"height\":480,\"thumbnail\":\"http://127.0.0.1/t.png\",\"image\":\"http://127.0.0.1/i.png\"}]}";
+                    fake.OnNavigate = _ =>
+                    {
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(ddgJson);
+                        var stream = new System.IO.MemoryStream(bytes);
+                        stream.Position = bytes.Length; // same position contract as CEF/WindowsWebView
+                        fake.Settings.ResourceLoadedCallback(new WebViewResourceLoadedCallback(
+                            new Playnite.SDK.WebViewModels.Request { Url = "http://127.0.0.1/i.js?q=game" },
+                            new Playnite.SDK.WebViewModels.Response { StatusCode = 200 },
+                            Playnite.SDK.WebViewModels.UrlRequestStatus.Success,
+                            bytes.Length)
+                        {
+                            ResponseContent = stream
+                        });
+                    };
+
+                    var ddg = downloader.GetDdgImages("game");
+                    Assert.AreEqual(1, ddg.Count);
+                    Assert.AreEqual("http://127.0.0.1/i.png", ddg[0].ImageUrl);
+                    Assert.AreEqual(640u, ddg[0].Width);
+                    Assert.AreEqual(480u, ddg[0].Height);
+                }
+            }
+            finally
+            {
+                GoogleImageDownloader.WindowsAvailability = savedAvailability;
+                GoogleImageDownloader.ViewCreator = savedCreator;
+                GoogleImageDownloader.GoogleSearchUrl = savedUrl;
+                GoogleImageDownloader.DdgSearchUrl = savedDdgUrl;
+                GoogleImageDownloader.DdgImageResultsMarker = savedMarker;
+            }
+        }
+
+        [Test]
+        public void GoogleImageDownloaderRealWindowsWebViewLocalServerTest()
+        {
+            if (!WebViewFactory.IsWindowsBrowserAvailable())
+            {
+                Assert.Ignore("WebView2 is not installed on this machine.");
+            }
+
+            var savedAvailability = GoogleImageDownloader.WindowsAvailability;
+            var savedCreator = GoogleImageDownloader.ViewCreator;
+            var savedUrl = GoogleImageDownloader.GoogleSearchUrl;
+            var savedDdgUrl = GoogleImageDownloader.DdgSearchUrl;
+            var savedMarker = GoogleImageDownloader.DdgImageResultsMarker;
+
+            var tempFolder = Path.Combine(Path.GetTempPath(), "atrio-wv2-img-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempFolder);
+
+            int port;
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start();
+            try
+            {
+                port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            }
+            finally
+            {
+                probe.Stop();
+            }
+
+            var prefix = $"http://127.0.0.1:{port}/";
+            var listener = new System.Net.HttpListener();
+            listener.Prefixes.Add(prefix);
+            listener.Start();
+
+            var browserExited = new System.Threading.ManualResetEventSlim();
+            var cts = new System.Threading.CancellationTokenSource();
+            var serverTask = System.Threading.Tasks.Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Net.HttpListenerContext ctx;
+                    try
+                    {
+                        ctx = await listener.GetContextAsync();
+                    }
+                    catch (Exception) when (cts.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        var path = ctx.Request.Url.AbsolutePath;
+                        string body;
+                        string contentType;
+                        if (path.Equals("/search", StringComparison.OrdinalIgnoreCase))
+                        {
+                            contentType = "text/html; charset=utf-8";
+                            body = "<!doctype html><html><head><title>Images</title></head><body>" +
+                                   "<script>var d=[[\"https://encrypted-tbn0.gstatic.com/images?q=1\",120,160]," +
+                                   $"[\"http://127.0.0.1:{port}/img/real-one.png\",600,800]];</script>" +
+                                   "</body></html>";
+                        }
+                        else if (path.Equals("/ddg", StringComparison.OrdinalIgnoreCase))
+                        {
+                            contentType = "text/html; charset=utf-8";
+                            body = "<!doctype html><html><head><title>DDG</title></head><body>" +
+                                   "<script>fetch('/i.js?q=game').then(r=>r.text()).then(t=>{document.body.dataset.done='1';});</script>" +
+                                   "</body></html>";
+                        }
+                        else if (path.Equals("/i.js", StringComparison.OrdinalIgnoreCase))
+                        {
+                            contentType = "application/json; charset=utf-8";
+                            body = $"{{\"results\":[{{\"width\":640,\"height\":480,\"thumbnail\":\"http://127.0.0.1:{port}/t.png\",\"image\":\"http://127.0.0.1:{port}/i.png\"}}]}}";
+                        }
+                        else
+                        {
+                            ctx.Response.StatusCode = 404;
+                            ctx.Response.Close();
+                            continue;
+                        }
+
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+                        ctx.Response.ContentType = contentType;
+                        ctx.Response.ContentLength64 = bytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
+                        ctx.Response.Close();
+                    }
+                    catch
+                    {
+                        try { ctx.Response.Close(); } catch { }
+                    }
+                }
+            });
+
+            try
+            {
+                GoogleImageDownloader.WindowsAvailability = () => true;
+                GoogleImageDownloader.GoogleSearchUrl = prefix + "search";
+                GoogleImageDownloader.DdgSearchUrl = prefix + "ddg";
+                GoogleImageDownloader.DdgImageResultsMarker = $"127.0.0.1:{port}/i.js";
+                var env = new WindowsBrowserEnvironment(tempFolder);
+                GoogleImageDownloader.ViewCreator = viewSettings => new WindowsWebView(env, viewSettings, true);
+                // The browser holds the folder of its profile until its process is gone.
+                BrowserThread.Run(() => env.GetEnvironment()).GetAwaiter().GetResult();
+                BrowserThread.Call(() => env.GetEnvironment().Result.BrowserProcessExited += (_, __) => browserExited.Set());
+
+                using (var downloader = new GoogleImageDownloader())
+                {
+                    Assert.IsTrue(downloader.HasBrowser);
+
+                    var google = downloader.GetImages("game", SafeSearchSettings.Off).GetAwaiter().GetResult();
+                    Assert.AreEqual(1, google.Count, "Real WindowsWebView should return the parsed image from the local Google-shaped page.");
+                    Assert.AreEqual($"http://127.0.0.1:{port}/img/real-one.png", google[0].ImageUrl);
+                    Assert.AreEqual("https://encrypted-tbn0.gstatic.com/images?q=1", google[0].ThumbUrl);
+                    Assert.AreEqual(800u, google[0].Width);
+                    Assert.AreEqual(600u, google[0].Height);
+
+                    var ddg = downloader.GetDdgImages("game");
+                    Assert.AreEqual(1, ddg.Count, "Real WindowsWebView should deliver i.js response body via Fetch.getResponseBody.");
+                    Assert.AreEqual($"http://127.0.0.1:{port}/i.png", ddg[0].ImageUrl);
+                    Assert.AreEqual(640u, ddg[0].Width);
+                    Assert.AreEqual(480u, ddg[0].Height);
+                }
+            }
+            finally
+            {
+                GoogleImageDownloader.WindowsAvailability = savedAvailability;
+                GoogleImageDownloader.ViewCreator = savedCreator;
+                GoogleImageDownloader.GoogleSearchUrl = savedUrl;
+                GoogleImageDownloader.DdgSearchUrl = savedDdgUrl;
+                GoogleImageDownloader.DdgImageResultsMarker = savedMarker;
+                cts.Cancel();
+                try { listener.Stop(); } catch { }
+                try { listener.Close(); } catch { }
+                try { serverTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
+                cts.Dispose();
+
+                // The hidden view kept for the next search would keep the browser, and the folder, alive.
+                WindowsWebView.ReleaseKeepAlive();
+                typeof(WindowsWebView).GetField("shuttingDown", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, false);
+                browserExited.Wait(TimeSpan.FromSeconds(15));
+                for (var attempt = 0; attempt < 50 && Directory.Exists(tempFolder); attempt++)
+                {
+                    try
+                    {
+                        Directory.Delete(tempFolder, true);
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                    {
+                        System.Threading.Thread.Sleep(100);
+                    }
+                }
+            }
+
+            Assert.IsFalse(Directory.Exists(tempFolder), "The folder of the browser of the test could not be removed.");
+        }
+
+        private class FakeView : IWebView
+        {
+            public WebViewSettings Settings { get; set; }
+            public string Source { get; set; } = string.Empty;
+            public string Address { get; set; } = "http://127.0.0.1/search";
+            public Action<string> OnNavigate { get; set; }
+            public bool CanExecuteJavascriptInMainFrame => true;
+            public System.Windows.Window WindowHost => null;
+            public event EventHandler NavigationChanged { add { } remove { } }
+            public event EventHandler<Playnite.SDK.Events.WebViewLoadingChangedEventArgs> LoadingChanged { add { } remove { } }
+            public void Close() { }
+            public void DeleteCookies(string url, string name) { }
+            public void DeleteDomainCookies(string domain) { }
+            public void DeleteDomainCookiesRegex(string domainRegex) { }
+            public void Dispose() { }
+            public System.Threading.Tasks.Task<JavaScriptEvaluationResult> EvaluateScriptAsync(string script) =>
+                System.Threading.Tasks.Task.FromResult(new JavaScriptEvaluationResult { Success = true });
+            public System.Collections.Generic.List<HttpCookie> GetCookies() => new System.Collections.Generic.List<HttpCookie>();
+            public string GetCurrentAddress() => Address;
+            public string GetPageSource() => Source;
+            public System.Threading.Tasks.Task<string> GetPageSourceAsync() => System.Threading.Tasks.Task.FromResult(Source);
+            public string GetPageText() => Source;
+            public System.Threading.Tasks.Task<string> GetPageTextAsync() => System.Threading.Tasks.Task.FromResult(Source);
+            public void Navigate(string url) { Address = url; OnNavigate?.Invoke(url); }
+            public void NavigateAndWait(string url) { Address = url; OnNavigate?.Invoke(url); }
+            public void Open() { }
+            public bool? OpenDialog() => null;
+            public void SetCookies(string url, string domain, string name, string value, string path, DateTime expires) { }
+            public void SetCookies(string url, HttpCookie cookie) { }
+        }
     }
 }

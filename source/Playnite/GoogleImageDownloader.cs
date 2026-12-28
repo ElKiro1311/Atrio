@@ -49,44 +49,88 @@ namespace Playnite
     {
         private static ILogger logger = LogManager.GetLogger();
 
-        private readonly OffscreenWebView webView;
+        private readonly IWebView webView;
         private TaskCompletionSource<DDGImageSearchResult> ddgResult = null;
+
+        /// <summary>Whether the Windows browser is available. Replaced in tests; null means the real check.</summary>
+        internal static Func<bool> WindowsAvailability { get; set; }
+
+        /// <summary>Creates the offscreen view. Replaced in tests.</summary>
+        internal static Func<WebViewSettings, IWebView> ViewCreator { get; set; }
+
+        /// <summary>Search page addresses. Replaced in tests to point at a local server.</summary>
+        internal static string GoogleSearchUrl { get; set; } = @"https://www.google.com/search";
+        internal static string DdgSearchUrl { get; set; } = @"https://duckduckgo.com";
+        internal static string DdgImageResultsMarker { get; set; } = "duckduckgo.com/i.js";
+
+        /// <summary>True when the Windows browser is available and this downloader can search.</summary>
+        public bool HasBrowser => webView != null;
 
         public GoogleImageDownloader()
         {
-            CefTools.EnsureInitialized();
-            webView = new OffscreenWebView(new WebViewSettings
+            var available = WindowsAvailability?.Invoke() ?? WebViewFactory.IsWindowsBrowserAvailable();
+            if (!available)
+            {
+                logger.Warn("The Windows browser (WebView2) is not available for image search.");
+                return;
+            }
+
+            var settings = new WebViewSettings
             {
                 PassResourceContentStreamToCallback = true,
                 ShouldPassResourceContentFunc = (a) => UrlMatchesDdgImageSearch(a.Request.Url),
                 ResourceLoadedCallback = ResourceLoadedCallback
-            });
+            };
+
+            if (ViewCreator != null)
+            {
+                webView = ViewCreator(settings);
+                return;
+            }
+
+            try
+            {
+                StoreSessions.Wait();
+                var environment = new WindowsBrowserEnvironment(PlaynitePaths.StoreBrowserPath)
+                {
+                    Sessions = StoreSessions.Mirror
+                };
+                webView = new WindowsWebView(environment, settings, true);
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, "Failed to create the Windows browser view for image search.");
+                webView = null;
+            }
         }
 
         public void Dispose()
         {
-            webView.Dispose();
+            webView?.Dispose();
         }
 
         private bool UrlMatchesDdgImageSearch(string url)
         {
-            return url?.Contains("duckduckgo.com/i.js", StringComparison.OrdinalIgnoreCase) == true;
+            return url?.Contains(DdgImageResultsMarker, StringComparison.OrdinalIgnoreCase) == true;
         }
 
         private void ResourceLoadedCallback(WebViewResourceLoadedCallback args)
         {
-            if (!UrlMatchesDdgImageSearch(args.Request.Url))
+            if (!UrlMatchesDdgImageSearch(args.Request.Url) || args.ResponseContent == null)
                 return;
 
             args.ResponseContent.Seek(0, SeekOrigin.Begin);
             if (Serialization.TryFromJsonStream<DDGImageSearchResult>(args.ResponseContent, out var searchResult))
-                ddgResult.SetResult(searchResult);
+                ddgResult?.TrySetResult(searchResult);
         }
 
         public List<GoogleImage> GetDdgImages(string searchTerm, bool transparent = false)
         {
+            if (webView == null)
+                return new List<GoogleImage>();
+
             ddgResult = new TaskCompletionSource<DDGImageSearchResult>();
-            var url = new Url("https://duckduckgo.com");
+            var url = new Url(DdgSearchUrl);
             url.SetQueryParam("ia", "images");
             url.SetQueryParam("iax", "images");
             url.SetQueryParam("q", searchTerm);
@@ -116,8 +160,11 @@ namespace Playnite
         public async Task<List<GoogleImage>> GetImages(string searchTerm, SafeSearchSettings safeSearch, bool transparent = false)
         {
             var images = new List<GoogleImage>();
+            if (webView == null)
+                return images;
+
             var parser = new HtmlParser();
-            var url = new Url(@"https://www.google.com/search");
+            var url = new Url(GoogleSearchUrl);
             url.SetQueryParam("tbm", "isch");
             url.SetQueryParam("client", "firefox-b-d");
             url.SetQueryParam("source", "lnt");

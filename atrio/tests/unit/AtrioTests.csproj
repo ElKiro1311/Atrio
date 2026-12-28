@@ -39,6 +39,7 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\DirectUninstallTests.cs" Link="DirectUninstallTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OpenGamesTests.cs" Link="OpenGamesTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\CouchBrowserTests.cs" Link="CouchBrowserTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\CouchSessionsTests.cs" Link="CouchSessionsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\StoreUninstallsTests.cs" Link="StoreUninstallsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\OutsidePlayTests.cs" Link="OutsidePlayTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\WeekSummaryTests.cs" Link="WeekSummaryTests.cs" />
@@ -91,6 +92,7 @@
     <!-- Playnite.dll asks for these; this test program has no lib\ probing of its own, so it references them directly. -->
     <Reference Include="LiteDB"><HintPath>$(AtrioApp)\lib\LiteDB.dll</HintPath></Reference>
     <Reference Include="AngleSharp"><HintPath>$(AtrioApp)\lib\AngleSharp.dll</HintPath></Reference>
+    <Reference Include="Flurl"><HintPath>$(AtrioApp)\lib\Flurl.dll</HintPath></Reference>
     <Reference Include="SQLNado"><HintPath>$(AtrioApp)\lib\SQLNado.dll</HintPath></Reference>
     <Reference Include="PhotoSauce.MagicScaler"><HintPath>$(AtrioApp)\lib\PhotoSauce.MagicScaler.dll</HintPath></Reference>
     <Reference Include="Magick.NET.Core"><HintPath>$(AtrioApp)\lib\Magick.NET.Core.dll</HintPath></Reference>
@@ -106,6 +108,7 @@
     <None Include="$(AtrioApp)\vcruntime140.dll" Link="vcruntime140.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(AtrioApp)\vcruntime140_threads.dll" Link="vcruntime140_threads.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(AtrioApp)\concrt140.dll" Link="concrt140.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(AtrioApp)\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(AtrioApp)\lib\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
     <!-- Where the build under test is, for the tests that read its files. -->
     <AssemblyMetadata Include="AtrioApp" Value="$([System.IO.Path]::GetFullPath('$(AtrioApp)', '$(MSBuildProjectDirectory)'))" />

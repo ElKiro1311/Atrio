@@ -259,6 +259,12 @@ namespace Playnite.DesktopApp.ViewModels
         {
             DisplayImages.Clear();
             AvailableImages = new List<GoogleImage>();
+            if (!downloader.HasBrowser)
+            {
+                Dialogs.ShowErrorMessage(ResourceProvider.GetString("LOCAtrioBrowserUnavailable"), "");
+                return;
+            }
+
             var query = SearchTerm;
             if (source == WebImageSearchSource.Google && SearchWidth != null && SearchHeight != null && !query.Contains("imagesize:"))
             {

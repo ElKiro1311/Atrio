@@ -1,7 +1,10 @@
 #if ATRIO_BANCO
 using Playnite.Atrio;
 using Playnite.FullscreenApp.ViewModels;
+using Playnite.Input;
 using Playnite.SDK;
+using Playnite.SDK.Events;
+using SDL2;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -44,6 +47,13 @@ namespace Playnite.FullscreenApp.Atrio
                 Log("> " + line);
                 var parts = line.Split(new char[] { ' ' }, 2);
                 var argument = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+                if (parts[0] == "apagar")
+                {
+                    // Ends the process: the hidden desktop of a test would otherwise keep it until its time is up.
+                    Log("fin");
+                    System.Diagnostics.Process.GetCurrentProcess().Kill();
+                }
+
                 if (parts[0] == "salir")
                 {
                     break;
@@ -219,16 +229,74 @@ namespace Playnite.FullscreenApp.Atrio
                 case "navegador":
                     Later(() => Windows.CouchBrowserWindow.Open(argument));
                     break;
+                case "navegadordoble":
+                    // navegadordoble <first>|<second>: the second address comes while the window is still starting.
+                    var twice = argument.Split('|');
+                    Later(() => Windows.CouchBrowserWindow.Open(twice[0]));
+                    Later(() =>
+                    {
+                        Log($"segunda direccion con la ventana lista={Windows.CouchBrowserWindow.Current?.IsReady}");
+                        Windows.CouchBrowserWindow.Open(twice[1]);
+                    });
+                    break;
+                case "matarnavegador":
+                    // Kills the browser process of the couch of this test, by its PID, as a crash of it would.
+                    var victim = Windows.CouchBrowserWindow.Current?.BrowserProcessId ?? 0;
+                    if (victim != 0)
+                    {
+                        System.Diagnostics.Process.GetProcessById((int)victim).Kill();
+                    }
+
+                    Log($"muerto el proceso del navegador {victim}");
+                    break;
+                case "sinnavegador":
+                    // sinnavegador <si|no>: as if the computer lacked the browser of Windows.
+                    Windows.CouchBrowserWindow.WindowsAvailability = argument == "si" ? (Func<bool>)(() => false) : null;
+                    break;
+                case "sincroeterna":
+                    // From now on, passing the sessions on closing never ends.
+                    Windows.CouchBrowserWindow.CloseSyncOverride = _ => new TaskCompletionSource<bool>().Task;
+                    break;
+                case "cierranavegador":
+                    // Closes the browser and says how long the window stayed.
+                    var closing = System.Diagnostics.Stopwatch.StartNew();
+                    Windows.CouchBrowserWindow.Current?.Close();
+                    while (Windows.CouchBrowserWindow.Current != null && closing.Elapsed.TotalSeconds < 45)
+                    {
+                        await Task.Delay(100);
+                    }
+
+                    Log($"cerrado={Windows.CouchBrowserWindow.Current == null} tras {closing.Elapsed.TotalSeconds:0.0} s");
+                    break;
+                case "sesiones":
+                    // The cookies of the test server in the file of Atrio, and which pictures of sessions there are.
+                    var saved = await Playnite.WebView.DurableSessions.File.ReadAsync();
+                    var edgePicture = Path.Combine(PlaynitePaths.ConfigRootPath, "browser", "edge", "atrio-sesiones.txt");
+                    var storesPicture = Path.Combine(PlaynitePaths.StoreBrowserPath, "atrio-sesiones.txt");
+                    Log($"sesiones archivo: {(saved == null ? "?" : string.Join(" ", saved.Where(a => a.Domain == "127.0.0.1").Select(a => a.Name + "=" + a.Value)))} " +
+                        $"foto edge={File.Exists(edgePicture)} foto tiendas={File.Exists(storesPicture)}");
+                    break;
+                case "descargas":
+                    var downloadsFolder = AtrioInfo.GetTestSetting("ATRIO_WV2_DOWNLOADS");
+                    var files = Directory.Exists(downloadsFolder) ? Directory.GetFiles(downloadsFolder) : new string[0];
+                    Log($"descargas: {files.Length} {string.Join(" ", files.Select(a => Path.GetFileName(a) + " (" + new FileInfo(a).Length + ")"))}");
+                    break;
+                case "teclado":
+                    // What the keyboard on screen holds, and where its focus is.
+                    var keyboard = Application.Current.Windows.OfType<Windows.TextInputWindow>().FirstOrDefault(a => a.IsVisible);
+                    Log(keyboard == null ? "teclado: cerrado" :
+                        $"teclado: '{(keyboard.FindName("TextInputText") as System.Windows.Controls.TextBox)?.Text}' foco={(Keyboard.FocusedElement as FrameworkElement)?.Name}/{(Keyboard.FocusedElement as System.Windows.Controls.ContentControl)?.Content}");
+                    break;
                 case "esperanavegador":
                     var waitingPage = System.Diagnostics.Stopwatch.StartNew();
-                    while ((Windows.CouchBrowserWindow.Current?.Browser == null || Windows.CouchBrowserWindow.Current.Browser.IsLoading ||
-                            !Windows.CouchBrowserWindow.Current.Browser.IsBrowserInitialized) && waitingPage.Elapsed.TotalSeconds < int.Parse(argument))
+                    while ((Windows.CouchBrowserWindow.Current == null || Windows.CouchBrowserWindow.Current.IsLoading ||
+                            !Windows.CouchBrowserWindow.Current.IsReady) && waitingPage.Elapsed.TotalSeconds < int.Parse(argument))
                     {
                         await Task.Delay(200);
                     }
 
                     await Task.Delay(600);
-                    Log($"pagina: '{Windows.CouchBrowserWindow.Current?.Browser?.Title}' {Windows.CouchBrowserWindow.Current?.Browser?.Address} tras {waitingPage.Elapsed.TotalSeconds:0.0} s");
+                    Log($"pagina: '{Windows.CouchBrowserWindow.Current?.CurrentTitle}' {Windows.CouchBrowserWindow.Current?.CurrentAddress} tras {waitingPage.Elapsed.TotalSeconds:0.0} s");
                     break;
                 case "puntero":
                     var pointerMove = argument.Split('|');
@@ -245,6 +313,11 @@ namespace Playnite.FullscreenApp.Atrio
                 case "ruedanavegador":
                     Windows.CouchBrowserWindow.Current?.ScrollBy(new Vector(0, double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture)));
                     break;
+                case "escribedegolpe":
+                    // The text put at once, as the couch did before: only to compare.
+                    await Windows.CouchBrowserWindow.Current.Browser.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                        "Input.insertText", Newtonsoft.Json.JsonConvert.SerializeObject(new { text = argument }));
+                    break;
                 case "escribenavegador":
                     Windows.CouchBrowserWindow.Current?.Type(argument);
                     break;
@@ -258,16 +331,83 @@ namespace Playnite.FullscreenApp.Atrio
                     Windows.CouchBrowserWindow.Current?.GoBackOrClose();
                     break;
                 case "jsnavegador":
-                    var scripted = Windows.CouchBrowserWindow.Current?.Browser;
-                    if (scripted != null)
+                    var currentBrowser = Windows.CouchBrowserWindow.Current;
+                    if (currentBrowser != null)
                     {
-                        var response = await CefSharp.WebBrowserExtensions.EvaluateScriptAsync(scripted, argument);
-                        Log($"js: {response.Success} {response.Result ?? response.Message}");
+                        var response = await currentBrowser.RunScriptAsync(argument);
+                        Log($"js: {response}");
                     }
 
                     break;
                 case "cerrarnavegador":
                     Windows.CouchBrowserWindow.Current?.Close();
+                    break;
+                case "infonavegador":
+                    var open = Windows.CouchBrowserWindow.Current;
+                    Log($"navegador: abierto={open != null} activo={open?.IsActive} zoom={(open != null && open.IsReady ? open.Browser.ZoomFactor : 0):0.000} " +
+                        $"fuente={(InputManager.Current.PrimaryKeyboardDevice?.ActiveSource == null ? "ninguna" : "wpf")} " +
+                        $"foco={Keyboard.FocusedElement?.GetType().Name} puntero={open?.PointerPosition} {DescribeKeyboard()} " +
+                        $"atras={(open != null && open.IsReady ? open.Browser.CanGoBack : false)} direccion={open?.CurrentAddress} " +
+                        $"ventanas={string.Join(",", Application.Current.Windows.OfType<Window>().Where(a => a.IsVisible).Select(a => a.GetType().Name))}");
+                    break;
+                case "foco":
+                    // A hidden desktop never gives a window the keyboard by itself: this does what a click on it does.
+                    var top = WindowOnTop();
+                    top.Activate();
+                    SetFocus(new System.Windows.Interop.WindowInteropHelper(top).Handle);
+                    await Task.Delay(300);
+                    Log($"foco: {DescribeKeyboard()}");
+                    break;
+                case "mando":
+                    await ConnectVirtualPad();
+                    break;
+                case "pulsa":
+                    // pulsa <button>: down and up in the virtual pad, read by the loop of the controllers like a real one.
+                    await PressVirtualPad(150, (ControllerInput)Enum.Parse(typeof(ControllerInput), argument));
+                    break;
+                case "manten":
+                    // manten <button> <button> <milliseconds>: two buttons of the virtual pad held together.
+                    var held = argument.Split(' ');
+                    await PressVirtualPad(int.Parse(held[2]),
+                        (ControllerInput)Enum.Parse(typeof(ControllerInput), held[0]), (ControllerInput)Enum.Parse(typeof(ControllerInput), held[1]));
+                    break;
+                case "fuera":
+                    GoBehind();
+                    await Task.Delay(400);
+                    break;
+                case "dentro":
+                    // What Windows tells Atrio when one of its windows is in front again. Which of them has the
+                    // activation stays as the program left it.
+                    FullscreenApplication.Current.IsActive = true;
+                    await Task.Delay(400);
+                    break;
+                case "mantenfuera":
+                    // mantenfuera <button> <button>: held until the game comes to the front, and let go there.
+                    var both = argument.Split(' ').Select(a => (ControllerInput)Enum.Parse(typeof(ControllerInput), a)).ToArray();
+                    foreach (var button in both)
+                    {
+                        SetVirtualButton(VirtualPad, button, true);
+                    }
+
+                    await Task.Delay(1500);
+                    GoBehind();
+                    await Task.Delay(300);
+                    foreach (var button in both)
+                    {
+                        SetVirtualButton(VirtualPad, button, false);
+                    }
+
+                    await Task.Delay(400);
+                    break;
+                case "delante":
+                    // Who is in front: the mode for the couch, or whatever it went back to.
+                    var view = model.Window.Window;
+                    Log($"delante: atrio activo={FullscreenApplication.Current.IsActive} principal={view.WindowState}/{view.IsActive} " +
+                        $"navegador activo={Windows.CouchBrowserWindow.Current?.IsActive} juego abierto={model.GameStatusVisible}");
+                    break;
+                case "palanca":
+                    // palanca <izq|der> <x> <y> <milliseconds>: holds a stick of the virtual pad and lets it go.
+                    await HoldVirtualStick(argument.Split(' '));
                     break;
                 case "juegofalso":
                     // juegofalso <name>|<folder>: an installed game of the test data whose folder holds a fake program.
@@ -344,6 +484,109 @@ namespace Playnite.FullscreenApp.Atrio
             }
         }
 
+        /// <summary>
+        /// The game in front. A hidden desktop has no window in front, so another one takes the activation from
+        /// those of Atrio, and Atrio is told it isn't the active program.
+        /// </summary>
+        private static void GoBehind()
+        {
+            var elsewhere = new Window { Width = 200, Height = 100, Left = 0, Top = 0, ShowInTaskbar = false, Title = "elsewhere" };
+            elsewhere.Show();
+            elsewhere.Activate();
+            FullscreenApplication.Current.IsActive = false;
+        }
+
+        private static int virtualPadInstance = -1;
+
+        private static GameControllerManager.LoadedGameController VirtualPad =>
+            FullscreenApplication.Current?.GameController?.Controllers.ToList().FirstOrDefault(a => a.InstanceId == virtualPadInstance);
+
+        /// <summary>A virtual pad of SDL. The pads of the computer are turned off first: a test never reads them.</summary>
+        private static async Task ConnectVirtualPad()
+        {
+            var device = SDL.SDL_JoystickAttachVirtual((int)SDL.SDL_JoystickType.SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+            if (device < 0)
+            {
+                Log("mando: " + SDL.SDL_GetError());
+                return;
+            }
+
+            virtualPadInstance = SDL.SDL_JoystickGetDeviceInstanceID(device);
+            var waiting = System.Diagnostics.Stopwatch.StartNew();
+            while (VirtualPad == null && waiting.Elapsed.TotalSeconds < 5)
+            {
+                await Task.Delay(100);
+            }
+
+            foreach (var controller in FullscreenApplication.Current.GameController.Controllers.ToList())
+            {
+                controller.Enabled = controller.InstanceId == virtualPadInstance;
+            }
+
+            Log($"mando virtual: {VirtualPad?.Name}, activos: {FullscreenApplication.Current.GameController.Controllers.Count(a => a.Enabled)}");
+        }
+
+        private static async Task PressVirtualPad(int milliseconds, params ControllerInput[] buttons)
+        {
+            var pad = VirtualPad;
+            if (pad == null)
+            {
+                Log("sin mando virtual");
+                return;
+            }
+
+            foreach (var button in buttons)
+            {
+                SetVirtualButton(pad, button, true);
+            }
+
+            await Task.Delay(milliseconds);
+            foreach (var button in buttons)
+            {
+                SetVirtualButton(pad, button, false);
+            }
+
+            await Task.Delay(400);
+        }
+
+        private static void SetVirtualButton(GameControllerManager.LoadedGameController pad, ControllerInput button, bool pressed)
+        {
+            if (button == ControllerInput.TriggerLeft || button == ControllerInput.TriggerRight)
+            {
+                var axis = button == ControllerInput.TriggerLeft ? 4 : 5;
+                SDL.SDL_JoystickSetVirtualAxis(pad.Joystic, axis, pressed ? short.MaxValue : short.MinValue);
+                return;
+            }
+
+            var names = new[]
+            {
+                ControllerInput.A, ControllerInput.B, ControllerInput.X, ControllerInput.Y, ControllerInput.Back,
+                ControllerInput.Guide, ControllerInput.Start, ControllerInput.LeftStick, ControllerInput.RightStick,
+                ControllerInput.LeftShoulder, ControllerInput.RightShoulder, ControllerInput.DPadUp,
+                ControllerInput.DPadDown, ControllerInput.DPadLeft, ControllerInput.DPadRight
+            };
+            SDL.SDL_JoystickSetVirtualButton(pad.Joystic, Array.IndexOf(names, button), pressed ? (byte)1 : (byte)0);
+        }
+
+        private static async Task HoldVirtualStick(string[] parts)
+        {
+            var pad = VirtualPad;
+            if (pad == null)
+            {
+                Log("sin mando virtual");
+                return;
+            }
+
+            var first = parts[0] == "der" ? 2 : 0;
+            SDL.SDL_JoystickSetVirtualAxis(pad.Joystic, first, short.Parse(parts[1]));
+            SDL.SDL_JoystickSetVirtualAxis(pad.Joystic, first + 1, short.Parse(parts[2]));
+            await Task.Delay(int.Parse(parts[3]));
+            SDL.SDL_JoystickSetVirtualAxis(pad.Joystic, first, 0);
+            SDL.SDL_JoystickSetVirtualAxis(pad.Joystic, first + 1, 0);
+            await Task.Delay(400);
+            Log($"puntero: {Windows.CouchBrowserWindow.Current?.PointerPosition}");
+        }
+
         // The menus are modal: they need the script to go on while they stay open.
         private static Playnite.SDK.Models.Game juegoDirecto;
 
@@ -374,6 +617,26 @@ namespace Playnite.FullscreenApp.Atrio
         private static void Later(Action action)
         {
             Application.Current.Dispatcher.BeginInvoke(action, DispatcherPriority.Background);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SetFocus(IntPtr window);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetFocus();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetActiveWindow();
+
+        private static string DescribeKeyboard()
+        {
+            var top = WindowOnTop();
+            var handle = top == null ? IntPtr.Zero : new System.Windows.Interop.WindowInteropHelper(top).Handle;
+            var focus = GetFocus();
+            var active = GetActiveWindow();
+            var holds = focus == IntPtr.Zero ? "nadie" : focus == handle ? "la ventana" : "otra ventana";
+            var activeIs = active == IntPtr.Zero ? "nadie" : active == handle ? "la ventana" : "otra ventana";
+            return $"wpf={(InputManager.Current.PrimaryKeyboardDevice?.ActiveSource == null ? "sin teclado" : "con teclado")} win32={holds} activa={activeIs}";
         }
 
         private static string DescribeFocus()

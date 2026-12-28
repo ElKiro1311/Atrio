@@ -38,7 +38,7 @@ namespace Playnite.WebView
         internal static SessionMirror MirrorOverride { get; set; }
 
         private static ICookieJar CurrentCefJar => CefJarOverride ?? cefJar;
-        private static ProtectedCookieJar CurrentFileJar => FileJarOverride ?? DurableSessions.File;
+        internal static ProtectedCookieJar CurrentFileJar => FileJarOverride ?? DurableSessions.File;
         private static string CurrentPassedPath => PassedPathOverride ?? DurableSessions.PassedPath;
         private static SessionMirror CurrentMirror => MirrorOverride ?? mirror.Value;
 

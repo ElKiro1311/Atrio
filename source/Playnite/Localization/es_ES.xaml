@@ -1414,6 +1414,8 @@ Abre un nuevo problema en la página de GitHub de Playnite con una solicitud par
     <sys:String x:Key="LOCAtrioStoreWindowsBrowserHint">Se aplica a la próxima ventana de tienda que abras, sin reiniciar. Las sesiones pasan solas, al activarlo y al desactivarlo; aun así, alguna tienda puede pedirte entrar otra vez.</sys:String>
     <sys:String x:Key="LOCAtrioStoreWindowsBrowserUnavailable">El navegador de Windows (WebView2) no está en este ordenador, así que las tiendas siguen con el otro navegador.</sys:String>
     <sys:String x:Key="LOCAtrioStoreWindowsBrowserDownload">Descargar desde Microsoft</sys:String>
+    <sys:String x:Key="LOCAtrioBrowserUnavailable">Para esto hace falta el navegador de Windows (WebView2), de Microsoft, y no está en este ordenador.</sys:String>
+    <sys:String x:Key="LOCAtrioBrowserCrashed">El navegador de Windows (WebView2) se ha vuelto a cerrar solo. Para usarlo, cierra Atrio y ábrelo de nuevo.</sys:String>
     <sys:String x:Key="LOCAtrioBrowserBack">Atrás</sys:String>
     <sys:String x:Key="LOCAtrioBrowserForward">Adelante</sys:String>
     <sys:String x:Key="LOCAtrioBrowserReload">Recargar</sys:String>

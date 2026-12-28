@@ -1,6 +1,8 @@
-using CefSharp;
-using CefSharp.Wpf;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Newtonsoft.Json;
 using Playnite.Atrio;
+using Playnite.Common;
 using Playnite.Controls;
 using Playnite.Input;
 using Playnite.SDK;
@@ -8,55 +10,145 @@ using Playnite.SDK.Events;
 using Playnite.WebView;
 using Playnite.Windows;
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace Playnite.FullscreenApp.Windows
 {
     /// <summary>
-    /// The browser of the mode for the couch, for links and guides. The page fills the screen and the left
-    /// stick moves a pointer drawn on top of it: A clicks, the right stick scrolls, B goes back, X writes in
-    /// the field, Y goes to an address or searches. It shares the sessions of the browser of the desktop.
+    /// The browser of the mode for the couch, for links and guides. The page fills the screen inside a
+    /// WebView2CompositionControl so the drawn pointer and prompts stay layered on top inside WPF: the left
+    /// stick moves the pointer, A clicks, the right stick scrolls, B goes back, X writes in the field, Y goes
+    /// to an address or searches. It shares sessions with the browser of the desktop and the stores.
     /// </summary>
     public class CouchBrowserWindow : WindowBase
     {
         private static readonly ILogger logger = LogManager.GetLogger();
+        private static Task<CoreWebView2Environment> sharedEnvironment;
 
-        private readonly ChromiumWebBrowser browser;
+        /// <summary>What closing waits for the sessions at most.</summary>
+        private const int CloseSyncMilliseconds = 3000;
+
+        private WebView2CompositionControl browser;
+        private readonly Grid page;
         private readonly FrameworkElement pointer;
         private readonly TranslateTransform pointerPlace = new TranslateTransform();
         private readonly TextBlock titleText;
         private readonly TextBlock addressText;
+        /// <summary>The page to open when the browser is ready.</summary>
+        private string startUrl;
+        private CookieBridge cookies;
+        private readonly DispatcherTimer cookieTimer;
+        private readonly DispatcherTimer cookieHeartbeat;
+        private bool restarted;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private TimeSpan lastFrame;
+        /// <summary>The windows under this dialog, watched while it is open.</summary>
+        private readonly List<Window> windowsBelow = new List<Window>();
         private Point position;
         private Vector pendingScroll;
         private bool keysWereSimulated = true;
         private bool clicking;
+        private bool isReady;
+        private bool isLoading = true;
+        private bool closing;
+        private bool syncFinished;
+        private bool closed;
+        private double zoom;
 
         /// <summary>The browser that is open, for the bench of tests.</summary>
         internal static CouchBrowserWindow Current { get; private set; }
 
-        internal ChromiumWebBrowser Browser => browser;
+        /// <summary>Whether the Windows browser is available. Replaced in tests; null means the real check.</summary>
+        internal static Func<bool> WindowsAvailability { get; set; }
+
+        /// <summary>The passing of the sessions on closing. Replaced in tests; null means the real one.</summary>
+        internal static Func<CoreWebView2CookieManager, Task> CloseSyncOverride { get; set; }
+
+        internal WebView2CompositionControl Browser => browser;
+        internal uint BrowserProcessId => GetCore()?.BrowserProcessId ?? 0;
         internal Point PointerPosition => position;
+        internal bool IsReady => isReady;
+        internal bool IsLoading => isLoading;
+        internal string CurrentTitle => titleText?.Text ?? string.Empty;
+        internal string CurrentAddress => addressText?.Text ?? string.Empty;
+
+        private static bool IsEngineAvailable() => WindowsAvailability?.Invoke() ?? WebViewFactory.IsWindowsBrowserAvailable();
+
+        private static string DataFolder => System.IO.Path.Combine(PlaynitePaths.ConfigRootPath, "browser", "edge");
+
+        private static Task<CoreWebView2Environment> GetEnvironmentAsync(string language)
+        {
+            var current = sharedEnvironment;
+            if (current == null || current.IsFaulted || current.IsCanceled)
+            {
+                current = sharedEnvironment = CreateEnvironmentAsync(language);
+            }
+
+            return current;
+        }
+
+        private static Task<CoreWebView2Environment> CreateEnvironmentAsync(string language)
+        {
+            var folder = DataFolder;
+            var acceptLanguage = LinkBrowsers.GetAcceptLanguage(language);
+            BrowserCaches.Clean(System.IO.Path.Combine(folder, "EBWebView", "Default"), DateTime.UtcNow);
+
+            var browserArguments = "--disk-cache-size=" + BrowserCaches.EdgePageCacheBytes;
+            var offlineArguments = AtrioInfo.OfflineBrowserArguments();
+            if (!string.IsNullOrEmpty(offlineArguments))
+            {
+                browserArguments += " " + offlineArguments;
+            }
+
+            var testArguments = AtrioInfo.GetTestSetting("ATRIO_WV2_ARGS");
+            if (!string.IsNullOrEmpty(testArguments))
+            {
+                browserArguments += " " + testArguments;
+            }
+
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                AreBrowserExtensionsEnabled = true,
+                AdditionalBrowserArguments = browserArguments
+            };
+            if (acceptLanguage != null)
+            {
+                options.Language = acceptLanguage.Split(',')[0];
+            }
+
+            return CoreWebView2Environment.CreateAsync(null, folder, options);
+        }
 
         /// <summary>Opens the page in the browser of the mode for the couch. False when it can't be shown.</summary>
         public static bool Open(string url)
         {
-            if (url.IsNullOrEmpty() || !CefTools.EnsureInitialized())
+            if (url.IsNullOrEmpty())
             {
+                return false;
+            }
+
+            if (!IsEngineAvailable())
+            {
+                ShowNotice("LOCAtrioBrowserUnavailable");
                 return false;
             }
 
             if (Current != null)
             {
-                Current.browser.LoadUrl(url);
+                Current.NavigateCore(url);
                 return true;
             }
 
@@ -71,8 +163,16 @@ namespace Playnite.FullscreenApp.Windows
             return true;
         }
 
+        private static void ShowNotice(string text)
+        {
+            FullscreenApplication.Current?.Dialogs?.ShowMessage(
+                ResourceProvider.GetString(text),
+                ResourceProvider.GetString("LOCAtrioBrowser"));
+        }
+
         private CouchBrowserWindow(string url) : base()
         {
+            startUrl = url;
             SetResourceReference(StyleProperty, "ChildWindowStyle");
             ShowInTaskbar = false;
             WindowStyle = WindowStyle.None;
@@ -81,48 +181,15 @@ namespace Playnite.FullscreenApp.Windows
             WindowTools.ConfigureChildWindow(this);
             var scale = double.IsNaN(Height) ? 1 : Math.Max(1, Height / 1080);
 
-            browser = new ChromiumWebBrowser
-            {
-                RequestHandler = new InAppBrowserRequestHandler(),
-                LifeSpanHandler = new InAppBrowserLifeSpanHandler(),
-                Address = url
-            };
-
             zoom = CouchBrowser.GetStartZoom(scale);
-            browser.IsBrowserInitializedChanged += (_, e) =>
-            {
-                if (e.NewValue is bool ready && ready)
-                {
-                    InAppBrowserLanguage.Apply(browser, FullscreenApplication.Current?.AppSettings.Language);
-                    ApplyZoom();
-                }
-            };
-
-            // Chromium keeps a zoom for each site: every new page gets the one of this browser.
-            browser.FrameLoadEnd += (_, e) =>
-            {
-                if (e.Frame.IsMain)
-                {
-                    e.Browser.GetHost()?.SetZoomLevel(zoom);
-                }
-            };
 
             titleText = new TextBlock { FontSize = 24, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             addressText = new TextBlock { FontSize = 18, Opacity = 0.6, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0) };
             addressText.Text = url;
-            browser.TitleChanged += (_, e) => titleText.Text = e.NewValue as string;
-            browser.AddressChanged += (_, e) => addressText.Text = e.NewValue as string;
-
-            // A real mouse also works: the drawn pointer steps aside until a stick moves again.
-            browser.MouseMove += (_, e) =>
-            {
-                position = e.GetPosition(browser);
-                pointer.Visibility = Visibility.Collapsed;
-            };
 
             pointer = CreatePointer(scale);
-            var page = new Grid { ClipToBounds = true };
-            page.Children.Add(browser);
+            page = new Grid { ClipToBounds = true };
+            CreateBrowserControl();
             var overlay = new Canvas { IsHitTestVisible = false };
             overlay.Children.Add(pointer);
             page.Children.Add(overlay);
@@ -157,7 +224,38 @@ namespace Playnite.FullscreenApp.Windows
             AddHandler(Keyboard.KeyDownEvent, new KeyEventHandler(OnPadKey), true);
             AddHandler(Keyboard.KeyUpEvent, new KeyEventHandler(OnPadKey), true);
             Loaded += OnLoaded;
+            Deactivated += OnDeactivated;
+            Closing += OnClosing;
             Closed += OnClosed;
+
+            // Like the Browser tab: a sign in reaches the rest of Atrio soon after each page, and from time to time
+            // for the pages that change their session without loading a new one.
+            cookieTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            cookieTimer.Tick += async (_, __) =>
+            {
+                cookieTimer.Stop();
+                await PassSessionsAsync();
+            };
+            cookieHeartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            cookieHeartbeat.Tick += async (_, __) => await PassSessionsAsync();
+        }
+
+        private void CreateBrowserControl()
+        {
+            browser = new WebView2CompositionControl
+            {
+                DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 27, 40, 56),
+                Focusable = true
+            };
+
+            // A real mouse also works: the drawn pointer steps aside until a stick moves again.
+            browser.MouseMove += (_, e) =>
+            {
+                position = e.GetPosition(browser);
+                pointer.Visibility = Visibility.Collapsed;
+            };
+
+            page.Children.Insert(0, browser);
         }
 
         private static string ConfirmationPrompt()
@@ -182,7 +280,7 @@ namespace Playnite.FullscreenApp.Windows
 
         private FrameworkElement CreatePointer(double scale)
         {
-            var arrow = new Path
+            var arrow = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse("M 0,0 L 0,26 L 7,19.5 L 12,30 L 16.5,28 L 11.5,17.5 L 20,17.5 Z"),
                 Fill = Brushes.White,
@@ -200,7 +298,7 @@ namespace Playnite.FullscreenApp.Windows
             return arrow;
         }
 
-        private void OnLoaded(object sender, RoutedEventArgs e)
+        private async void OnLoaded(object sender, RoutedEventArgs e)
         {
             Current = this;
             var controllers = FullscreenApplication.Current?.GameController;
@@ -209,21 +307,316 @@ namespace Playnite.FullscreenApp.Windows
                 // The stick moves the pointer here: as arrows it would also scroll the page.
                 keysWereSimulated = controllers.SimulateNavigationKeys;
                 controllers.SimulateNavigationKeys = false;
+                controllers.InputWithoutKeyboard += OnPadWithoutKeyboard;
+            }
+
+            // Coming back to Atrio (the guide, View + Menu, the game closing) restores the main window, which is
+            // disabled while this one is a dialog: nothing would take the pad there.
+            for (var below = Owner; below != null; below = below.Owner)
+            {
+                below.Activated += OnBackInFront;
+                windowsBelow.Add(below);
+            }
+
+            if (FullscreenApplication.Current != null)
+            {
+                FullscreenApplication.Current.PropertyChanged += OnApplicationChanged;
             }
 
             position = new Point(browser.ActualWidth / 2, browser.ActualHeight / 2);
-            MovePointer();
-            browser.Focus();
+            pointerPlace.X = position.X;
+            pointerPlace.Y = position.Y;
+            pointer.Visibility = Visibility.Visible;
             CompositionTarget.Rendering += OnRendering;
+            await StartBrowserSafeAsync();
+        }
+
+        private async Task StartBrowserSafeAsync()
+        {
+            try
+            {
+                await StartBrowserAsync(browser);
+            }
+            catch (Exception ex) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(ex, "Failed to start the browser of the mode for the couch.");
+                if (!closed)
+                {
+                    ShowNotice(restarted ? "LOCAtrioBrowserCrashed" : "LOCAtrioBrowserUnavailable");
+                    Close();
+                }
+            }
+        }
+
+        private async Task StartBrowserAsync(WebView2CompositionControl view)
+        {
+            var environment = await GetEnvironmentAsync(FullscreenApplication.Current?.AppSettings.Language);
+            if (closed || view != browser)
+            {
+                return;
+            }
+
+            await view.EnsureCoreWebView2Async(environment);
+            if (closed || view != browser)
+            {
+                return;
+            }
+
+            var core = view.CoreWebView2;
+            core.IsMuted = AtrioInfo.BrowserMuted(false);
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDevToolsEnabled = PlayniteEnvironment.IsDebugBuild || Environment.GetEnvironmentVariable("ATRIO_BANCO") == "1";
+
+            // Test builds keep what a page downloads in the folder of the test.
+            var downloadsFolder = AtrioInfo.GetTestSetting("ATRIO_WV2_DOWNLOADS");
+            if (!string.IsNullOrEmpty(downloadsFolder))
+            {
+                core.Profile.DefaultDownloadFolderPath = downloadsFolder;
+            }
+
+            // There is nowhere to see a download with the pad, so none is kept: without this the files land in the
+            // Downloads folder unnoticed.
+            core.DownloadStarting += (_, args) =>
+            {
+                logger.Info("A download of the browser of the mode for the couch was cancelled.");
+                args.Cancel = true;
+                args.Handled = true;
+            };
+
+            core.DocumentTitleChanged += (_, __) =>
+            {
+                if (!closed)
+                {
+                    titleText.Text = core.DocumentTitle;
+                }
+            };
+
+            core.SourceChanged += (_, __) =>
+            {
+                if (!closed)
+                {
+                    addressText.Text = core.Source;
+                }
+            };
+
+            core.NavigationStarting += (_, args) =>
+            {
+                if (LinkBrowsers.IsStoreClientLink(args.Uri))
+                {
+                    args.Cancel = true;
+                    if (args.IsUserInitiated)
+                    {
+                        ProcessStarter.StartUrl(args.Uri)?.Dispose();
+                    }
+
+                    return;
+                }
+
+                isLoading = true;
+            };
+
+            core.LaunchingExternalUriScheme += (_, args) =>
+            {
+                args.Cancel = true;
+                if (args.IsUserInitiated && LinkBrowsers.IsStoreClientLink(args.Uri))
+                {
+                    ProcessStarter.StartUrl(args.Uri)?.Dispose();
+                }
+            };
+
+            core.NewWindowRequested += (_, args) =>
+            {
+                if (LinkBrowsers.IsStoreClientLink(args.Uri))
+                {
+                    args.Handled = true;
+                    if (args.IsUserInitiated)
+                    {
+                        ProcessStarter.StartUrl(args.Uri)?.Dispose();
+                    }
+
+                    return;
+                }
+
+                if (args.WindowFeatures.HasSize || args.WindowFeatures.HasPosition)
+                {
+                    return;
+                }
+
+                args.Handled = true;
+                if (!args.Uri.IsNullOrEmpty())
+                {
+                    core.Navigate(args.Uri);
+                }
+            };
+
+            core.NavigationCompleted += (_, __) =>
+            {
+                if (closed || view != browser)
+                {
+                    return;
+                }
+
+                isLoading = false;
+                ApplyZoom();
+                cookieTimer.Stop();
+                cookieTimer.Start();
+            };
+
+            core.ProcessFailed += (_, args) =>
+            {
+                logger.Error($"The browser process of the mode for the couch failed: {args.ProcessFailedKind}, {args.Reason}.");
+                if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited && !closed)
+                {
+                    // Not from inside the event: the control that raised it goes away.
+                    Dispatcher.BeginInvoke(new Action(() => OnBrowserExited(view)));
+                }
+            };
+
+            // Its sessions are those of the Browser tab, with the same folder and picture, not those of the store
+            // views. A bridge for each life of the browser: Edge starts without the cookies of the last session.
+            cookies = new CookieBridge(System.IO.Path.Combine(DataFolder, "atrio-sesiones.txt"),
+                () => FullscreenApplication.Current?.AppSettings?.StoreWebViewsUseWindowsBrowser == true);
+            await cookies.SyncAsync(core.CookieManager);
+            if (closed || view != browser)
+            {
+                return;
+            }
+
+            isReady = true;
+            ApplyZoom();
+            NavigateCore(startUrl);
+            cookieHeartbeat.Start();
+            browser.Focus();
+            MovePointer();
+        }
+
+        /// <summary>The browser starts again once; if it goes a second time, the window says so and closes.</summary>
+        private async void OnBrowserExited(WebView2CompositionControl view)
+        {
+            if (closed || closing || view != browser)
+            {
+                return;
+            }
+
+            isReady = false;
+            isLoading = true;
+            clicking = false;
+            cookieTimer.Stop();
+            cookieHeartbeat.Stop();
+            sharedEnvironment = null;
+            if (restarted)
+            {
+                ShowNotice("LOCAtrioBrowserCrashed");
+                Close();
+                return;
+            }
+
+            restarted = true;
+            startUrl = addressText.Text;
+            page.Children.Remove(view);
+            try
+            {
+                view.Dispose();
+            }
+            catch (Exception ex) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Debug(ex, "Failed to close the browser of the mode for the couch.");
+            }
+
+            CreateBrowserControl();
+            await StartBrowserSafeAsync();
+        }
+
+        private async Task PassSessionsAsync()
+        {
+            try
+            {
+                var core = GetCore();
+                if (core != null)
+                {
+                    await cookies.FromEdgeAsync(core.CookieManager);
+                }
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                logger.Warn(ex, "Failed to pass the sessions of the browser of the mode for the couch.");
+            }
+        }
+
+        private async void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (syncFinished || closed)
+            {
+                return;
+            }
+
+            var core = GetCore();
+            if (core == null)
+            {
+                return;
+            }
+
+            e.Cancel = true;
+            if (closing)
+            {
+                return;
+            }
+
+            closing = true;
+            cookieTimer.Stop();
+            cookieHeartbeat.Stop();
+            try
+            {
+                // The window stays while the sessions are passed, but not for long: whatever doesn't answer
+                // mustn't keep it open with the pad doing nothing.
+                var sync = CloseSyncOverride?.Invoke(core.CookieManager) ?? cookies.FromEdgeAsync(core.CookieManager);
+                if (await Task.WhenAny(sync, Task.Delay(CloseSyncMilliseconds)) != sync)
+                {
+                    logger.Warn("The sessions of the browser of the mode for the couch take too long, closing anyway.");
+                }
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                logger.Warn(ex, "Failed to pass the sessions of the browser of the mode for the couch.");
+            }
+            finally
+            {
+                syncFinished = true;
+                if (!closed)
+                {
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!closed)
+                        {
+                            Close();
+                        }
+                    }));
+                }
+            }
         }
 
         private void OnClosed(object sender, EventArgs e)
         {
+            closed = true;
+            cookieTimer.Stop();
+            cookieHeartbeat.Stop();
             CompositionTarget.Rendering -= OnRendering;
             var controllers = FullscreenApplication.Current?.GameController;
             if (controllers != null)
             {
                 controllers.SimulateNavigationKeys = keysWereSimulated;
+                controllers.InputWithoutKeyboard -= OnPadWithoutKeyboard;
+            }
+
+            foreach (var below in windowsBelow)
+            {
+                below.Activated -= OnBackInFront;
+            }
+
+            windowsBelow.Clear();
+            if (FullscreenApplication.Current != null)
+            {
+                FullscreenApplication.Current.PropertyChanged -= OnApplicationChanged;
             }
 
             if (Current == this)
@@ -234,14 +627,79 @@ namespace Playnite.FullscreenApp.Windows
             browser.Dispose();
         }
 
-        private IBrowserHost Host => browser.IsBrowserInitialized ? browser.GetBrowser()?.GetHost() : null;
+        private CoreWebView2 GetCore()
+        {
+            try
+            {
+                return !closed && isReady ? browser?.CoreWebView2 : null;
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ObjectDisposedException)
+            {
+                return null;
+            }
+        }
+
+        private void NavigateCore(string url)
+        {
+            if (url.IsNullOrEmpty())
+            {
+                return;
+            }
+
+            var core = GetCore();
+            if (core == null)
+            {
+                // Still starting: it opens this instead of what it was going to open.
+                startUrl = url;
+                return;
+            }
+
+            try
+            {
+                isLoading = true;
+                core.Navigate(url);
+            }
+            catch (Exception ex) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                isLoading = false;
+                logger.Warn(ex, $"The browser of the mode for the couch couldn't open {url}.");
+            }
+        }
+
+        private async void SendCdp(string method, object parameters)
+        {
+            var core = GetCore();
+            if (core == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await core.CallDevToolsProtocolMethodAsync(method, JsonConvert.SerializeObject(parameters));
+            }
+            catch (Exception ex) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Debug(ex, $"Failed to send {method} to the browser of the mode for the couch.");
+            }
+        }
+
+        private double CssScale => isReady && browser.ZoomFactor > 0 ? browser.ZoomFactor : 1;
 
         private void MovePointer()
         {
             pointerPlace.X = position.X;
             pointerPlace.Y = position.Y;
             pointer.Visibility = Visibility.Visible;
-            Host?.SendMouseMoveEvent(new MouseEvent((int)position.X, (int)position.Y, clicking ? CefEventFlags.LeftMouseButton : CefEventFlags.None), false);
+            var scale = CssScale;
+            SendCdp("Input.dispatchMouseEvent", new
+            {
+                type = "mouseMoved",
+                x = position.X / scale,
+                y = position.Y / scale,
+                button = clicking ? "left" : "none",
+                buttons = clicking ? 1 : 0
+            });
         }
 
         private void OnRendering(object sender, EventArgs e)
@@ -249,7 +707,7 @@ namespace Playnite.FullscreenApp.Windows
             var now = clock.Elapsed;
             var seconds = Math.Min(0.05, (now - lastFrame).TotalSeconds);
             lastFrame = now;
-            if (!IsActive)
+            if (!IsActive || closing || closed)
             {
                 return;
             }
@@ -259,7 +717,7 @@ namespace Playnite.FullscreenApp.Windows
             var fine = new Vector();
             try
             {
-                foreach (var controller in FullscreenApplication.Current?.GameController?.Controllers?.ToList() ?? new System.Collections.Generic.List<GameControllerManager.LoadedGameController>())
+                foreach (var controller in FullscreenApplication.Current?.GameController?.Controllers?.ToList() ?? new List<GameControllerManager.LoadedGameController>())
                 {
                     if (!controller.Enabled)
                     {
@@ -309,94 +767,171 @@ namespace Playnite.FullscreenApp.Windows
             }
 
             pendingScroll -= new Vector(x, y);
-            Host?.SendMouseWheelEvent(new MouseEvent((int)position.X, (int)position.Y, CefEventFlags.None), x, y);
+            var scale = CssScale;
+            SendCdp("Input.dispatchMouseEvent", new
+            {
+                type = "mouseWheel",
+                x = position.X / scale,
+                y = position.Y / scale,
+                deltaX = -x,
+                deltaY = -y
+            });
         }
 
         internal void Press(bool down)
         {
-            var host = Host;
-            if (host == null)
+            if (GetCore() == null)
             {
                 return;
             }
 
             if (down)
             {
-                host.SetFocus(true);
+                browser.Focus();
             }
 
             clicking = down;
-            host.SendMouseClickEvent(new MouseEvent((int)position.X, (int)position.Y, CefEventFlags.None), MouseButtonType.Left, !down, 1);
+            var scale = CssScale;
+            SendCdp("Input.dispatchMouseEvent", new
+            {
+                type = down ? "mousePressed" : "mouseReleased",
+                x = position.X / scale,
+                y = position.Y / scale,
+                button = "left",
+                buttons = down ? 1 : 0,
+                clickCount = 1
+            });
         }
 
         private void OnPadKey(object sender, KeyEventArgs e)
         {
+            if (closing || closed)
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (e is GameControllerInputEventArgs pad)
             {
-                var pressed = e.RoutedEvent == Keyboard.KeyDownEvent;
                 e.Handled = true;
-                if (pad.Button == GameControllerGesture.ConfirmationBinding)
-                {
-                    if (pressed != clicking)
-                    {
-                        Press(pressed);
-                    }
-
-                    return;
-                }
-
-                // View and Menu together go back to the open game: alone they act when let go.
-                if (pad.Button == ControllerInput.Back || pad.Button == ControllerInput.Start)
-                {
-                    OnViewOrMenu(pad.Button, pressed);
-                    return;
-                }
-
-                if (!pressed)
-                {
-                    return;
-                }
-
-                if (pad.Button == GameControllerGesture.CancellationBinding)
-                {
-                    GoBackOrClose();
-                    return;
-                }
-
-                switch (pad.Button)
-                {
-                    case ControllerInput.X:
-                        Write();
-                        break;
-                    case ControllerInput.Y:
-                        AskAddress();
-                        break;
-                    case ControllerInput.LeftShoulder:
-                        if (browser.CanGoBack)
-                        {
-                            browser.Back();
-                        }
-
-                        break;
-                    case ControllerInput.RightShoulder:
-                        if (browser.CanGoForward)
-                        {
-                            browser.Forward();
-                        }
-
-                        break;
-                    case ControllerInput.TriggerLeft:
-                        Zoom(-0.5);
-                        break;
-                    case ControllerInput.TriggerRight:
-                        Zoom(0.5);
-                        break;
-                }
+                HandlePad(pad.Button, e.RoutedEvent == Keyboard.KeyDownEvent);
             }
             else if (e.RoutedEvent == Keyboard.KeyDownEvent && e.Key == Key.Escape)
             {
                 e.Handled = true;
                 Close();
+            }
+        }
+
+        /// <summary>
+        /// What is held when another window comes to the front, such as the game after View + Menu, is let go
+        /// there, where this window doesn't see it.
+        /// </summary>
+        private void OnDeactivated(object sender, EventArgs e)
+        {
+            viewDown = menuDown = bothPressed = false;
+            if (clicking)
+            {
+                Press(false);
+            }
+        }
+
+        private void OnApplicationChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(PlayniteApplication.IsActive) && FullscreenApplication.Current?.IsActive == true)
+            {
+                OnBackInFront(sender, e);
+            }
+        }
+
+        /// <summary>Puts this window, or the dialog it has open over it, back in front.</summary>
+        private void OnBackInFront(object sender, EventArgs e)
+        {
+            // Not from inside the event: restoring a window goes on to place it, which takes the activation back.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (closed)
+                {
+                    return;
+                }
+
+                Window top = this;
+                while (top.OwnedWindows.Cast<Window>().LastOrDefault(a => a.IsVisible) is Window dialog)
+                {
+                    top = dialog;
+                }
+
+                top.Activate();
+            }));
+        }
+
+        /// <summary>While the page holds the keyboard of Windows, WPF gets nothing of the pad: it comes this way.</summary>
+        private void OnPadWithoutKeyboard(ControllerInput button, bool pressed)
+        {
+            if (IsActive && !closing && !closed)
+            {
+                HandlePad(button, pressed);
+            }
+        }
+
+        private void HandlePad(ControllerInput button, bool pressed)
+        {
+            if (button == GameControllerGesture.ConfirmationBinding)
+            {
+                if (pressed != clicking)
+                {
+                    Press(pressed);
+                }
+
+                return;
+            }
+
+            // View and Menu together go back to the open game: alone they act when let go.
+            if (button == ControllerInput.Back || button == ControllerInput.Start)
+            {
+                OnViewOrMenu(button, pressed);
+                return;
+            }
+
+            if (!pressed)
+            {
+                return;
+            }
+
+            if (button == GameControllerGesture.CancellationBinding)
+            {
+                GoBackOrClose();
+                return;
+            }
+
+            switch (button)
+            {
+                case ControllerInput.X:
+                    Write();
+                    break;
+                case ControllerInput.Y:
+                    AskAddress();
+                    break;
+                case ControllerInput.LeftShoulder:
+                    if (isReady && browser.CanGoBack)
+                    {
+                        browser.GoBack();
+                    }
+
+                    break;
+                case ControllerInput.RightShoulder:
+                    if (isReady && browser.CanGoForward)
+                    {
+                        browser.GoForward();
+                    }
+
+                    break;
+                case ControllerInput.TriggerLeft:
+                    Zoom(-0.5);
+                    break;
+                case ControllerInput.TriggerRight:
+                    Zoom(0.5);
+                    break;
             }
         }
 
@@ -452,17 +987,15 @@ namespace Playnite.FullscreenApp.Windows
 
         internal void GoBackOrClose()
         {
-            if (browser.CanGoBack)
+            if (isReady && browser.CanGoBack)
             {
-                browser.Back();
+                browser.GoBack();
             }
             else
             {
                 Close();
             }
         }
-
-        private double zoom;
 
         private void Zoom(double step)
         {
@@ -472,52 +1005,101 @@ namespace Playnite.FullscreenApp.Windows
 
         private void ApplyZoom()
         {
-            Host?.SetZoomLevel(zoom);
+            if (isReady)
+            {
+                browser.ZoomFactor = Math.Pow(1.2, zoom);
+            }
         }
 
         /// <summary>Writes in the field of the page that has the focus, with the keyboard of the mode for the couch.</summary>
         internal void Write()
         {
-            var input = new TextInputWindow().ShowInput(this, ResourceProvider.GetString("LOCAtrioBrowserWriteTitle"), string.Empty, string.Empty);
+            var input = AskText("LOCAtrioBrowserWriteTitle");
             if (input.Result && !input.SelectedString.IsNullOrEmpty())
             {
                 Type(input.SelectedString);
             }
         }
 
-        /// <summary>Types text in the page as a keyboard would, one character after another.</summary>
+        private StringSelectionDialogResult AskText(string title)
+        {
+            // The keys of the keyboard on screen are reached with the arrows the pad sends outside of the page.
+            var controllers = FullscreenApplication.Current?.GameController;
+            if (controllers != null)
+            {
+                controllers.SimulateNavigationKeys = keysWereSimulated;
+            }
+
+            try
+            {
+                return new TextInputWindow().ShowInput(this, ResourceProvider.GetString(title), string.Empty, string.Empty);
+            }
+            finally
+            {
+                if (controllers != null && !closed)
+                {
+                    controllers.SimulateNavigationKeys = false;
+                }
+            }
+        }
+
+        /// <summary>Types text in the page into the focused field.</summary>
         internal void Type(string text)
         {
-            var host = Host;
-            if (host == null)
+            if (GetCore() == null || string.IsNullOrEmpty(text))
             {
                 return;
             }
 
-            host.SetFocus(true);
-            foreach (var character in text)
+            browser.Focus();
+
+            // One character after another, as a keyboard would: the boxes of a code of one digit each jump to the
+            // next by themselves, and a text put at once would stay in the first one.
+            var characters = StringInfo.GetTextElementEnumerator(text);
+            while (characters.MoveNext())
             {
-                host.SendKeyEvent(new KeyEvent { Type = KeyEventType.Char, WindowsKeyCode = character, Modifiers = CefEventFlags.None });
+                SendCdp("Input.dispatchKeyEvent", new { type = "char", text = characters.GetTextElement() });
             }
         }
 
         internal void SendEnter()
         {
-            var host = Host;
-            if (host == null)
+            if (GetCore() == null)
             {
                 return;
             }
 
-            host.SetFocus(true);
-            host.SendKeyEvent(new KeyEvent { Type = KeyEventType.RawKeyDown, WindowsKeyCode = 0x0D, NativeKeyCode = 0x1C });
-            host.SendKeyEvent(new KeyEvent { Type = KeyEventType.Char, WindowsKeyCode = 0x0D, NativeKeyCode = 0x1C });
-            host.SendKeyEvent(new KeyEvent { Type = KeyEventType.KeyUp, WindowsKeyCode = 0x0D, NativeKeyCode = 0x1C });
+            browser.Focus();
+            SendCdp("Input.dispatchKeyEvent", new
+            {
+                type = "rawKeyDown",
+                windowsVirtualKeyCode = 0x0D,
+                nativeVirtualKeyCode = 0x1C,
+                key = "Enter",
+                code = "Enter"
+            });
+            SendCdp("Input.dispatchKeyEvent", new
+            {
+                type = "char",
+                text = "\r",
+                windowsVirtualKeyCode = 0x0D,
+                nativeVirtualKeyCode = 0x1C,
+                key = "Enter",
+                code = "Enter"
+            });
+            SendCdp("Input.dispatchKeyEvent", new
+            {
+                type = "keyUp",
+                windowsVirtualKeyCode = 0x0D,
+                nativeVirtualKeyCode = 0x1C,
+                key = "Enter",
+                code = "Enter"
+            });
         }
 
         private void AskAddress()
         {
-            var input = new TextInputWindow().ShowInput(this, ResourceProvider.GetString("LOCAtrioBrowserGoTitle"), string.Empty, string.Empty);
+            var input = AskText("LOCAtrioBrowserGoTitle");
             if (input.Result)
             {
                 Go(input.SelectedString);
@@ -530,8 +1112,19 @@ namespace Playnite.FullscreenApp.Windows
             if (target != null)
             {
                 logger.Debug("Couch browser goes to a new address.");
-                browser.LoadUrl(target);
+                NavigateCore(target);
             }
+        }
+
+        internal Task<string> RunScriptAsync(string script)
+        {
+            var core = GetCore();
+            if (core == null)
+            {
+                return Task.FromResult<string>(null);
+            }
+
+            return core.ExecuteScriptAsync(script);
         }
     }
 }
