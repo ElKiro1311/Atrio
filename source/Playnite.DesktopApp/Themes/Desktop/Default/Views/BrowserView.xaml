@@ -9,11 +9,11 @@
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="{DynamicResource AtrioBrowserBarMargin}">
                             <Button DockPanel.Dock="Left" Style="{DynamicResource AtrioShelfArrow}" Margin="0" Content="&#xE72B;"
-                                    ToolTip="{DynamicResource LOCAtrioBrowserBack}" Command="{Binding Browser.BackCommand}" />
+                                    ToolTip="{DynamicResource LOCAtrioBrowserBack}" Command="{Binding BackCommand}" />
                             <Button DockPanel.Dock="Left" Style="{DynamicResource AtrioShelfArrow}" Content="&#xE72A;"
-                                    ToolTip="{DynamicResource LOCAtrioBrowserForward}" Command="{Binding Browser.ForwardCommand}" />
+                                    ToolTip="{DynamicResource LOCAtrioBrowserForward}" Command="{Binding ForwardCommand}" />
                             <Button DockPanel.Dock="Left" Style="{DynamicResource AtrioShelfArrow}" Content="&#xE72C;"
-                                    ToolTip="{DynamicResource LOCAtrioBrowserReload}" Command="{Binding Browser.ReloadCommand}" />
+                                    ToolTip="{DynamicResource LOCAtrioBrowserReload}" Command="{Binding ReloadCommand}" />
                             <Button DockPanel.Dock="Right" Style="{DynamicResource AtrioShelfArrow}" Content="&#xE711;"
                                     ToolTip="{DynamicResource LOCAtrioBrowserClose}" Command="{Binding CloseCommand}" />
                             <Button DockPanel.Dock="Right" Style="{DynamicResource AtrioShelfArrow}" Content="&#xE8A7;"
@@ -27,7 +27,7 @@
                         </DockPanel>
                         <Grid DockPanel.Dock="Top" Height="2">
                             <ProgressBar IsIndeterminate="True" BorderThickness="0" Foreground="{DynamicResource GlyphBrush}"
-                                         Visibility="{Binding Browser.IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                         Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" />
                         </Grid>
                         <ContentControl x:Name="PART_BrowserHost" Focusable="False" />
                     </DockPanel>

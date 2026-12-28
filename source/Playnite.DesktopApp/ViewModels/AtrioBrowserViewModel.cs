@@ -41,6 +41,9 @@ namespace Playnite.DesktopApp.ViewModels
         private bool shown;
         private bool restarted;
 
+        /// <summary>The number the engine gave the navigation under way, which its end comes back with.</summary>
+        private ulong loading;
+
         // While nobody sees the page (another tab, the window minimized or in the tray) the engine of Windows draws
         // nothing of it and, a while later, the page is suspended: it takes no processor and Windows gets its memory
         // back. It comes back as it was, with what was written in its fields. A page that plays sound or downloads
@@ -75,6 +78,16 @@ namespace Playnite.DesktopApp.ViewModels
             set => SetValue(ref address, value);
         }
 
+        private bool isLoading;
+        public bool IsLoading
+        {
+            get => isLoading;
+            private set => SetValue(ref isLoading, value);
+        }
+
+        public RelayCommand<object> BackCommand { get; }
+        public RelayCommand<object> ForwardCommand { get; }
+        public RelayCommand<object> ReloadCommand { get; }
         public RelayCommand<object> GoCommand { get; }
         public RelayCommand<object> OpenOutsideCommand { get; }
         public RelayCommand<object> CloseCommand { get; }
@@ -82,6 +95,10 @@ namespace Playnite.DesktopApp.ViewModels
         public BrowserViewModel(DesktopAppViewModel main)
         {
             this.main = main;
+            BackCommand = new RelayCommand<object>(_ => OnPage(core => core.GoBack()), _ => PageAllows(core => core.CanGoBack));
+            ForwardCommand = new RelayCommand<object>(_ => OnPage(core => core.GoForward()), _ => PageAllows(core => core.CanGoForward));
+            ReloadCommand = new RelayCommand<object>(_ => OnPage(core => core.Reload()),
+                _ => PageAllows(core => core.Source != "about:blank"));
             GoCommand = new RelayCommand<object>(_ => Go());
             OpenOutsideCommand = new RelayCommand<object>(_ =>
             {
@@ -230,6 +247,8 @@ namespace Playnite.DesktopApp.ViewModels
             edge = null;
             edgeReady = null;
             edgeStarted = false;
+            loading = 0;
+            IsLoading = false;
             restTimer.Stop();
             downloads.Clear();
             cookieTimer.Stop();
@@ -237,6 +256,7 @@ namespace Playnite.DesktopApp.ViewModels
             browser = replacement ?? CreateBrowser();
             OnPropertyChanged(nameof(Browser));
             OnPropertyChanged(nameof(UsesEdge));
+            CommandManager.InvalidateRequerySuggested();
             try
             {
                 failed?.Dispose();
@@ -291,7 +311,10 @@ namespace Playnite.DesktopApp.ViewModels
                 }
 
                 OnAddress(core.Source);
+                CommandManager.InvalidateRequerySuggested();
             };
+
+            core.HistoryChanged += (_, __) => CommandManager.InvalidateRequerySuggested();
 
             core.NavigationStarting += (_, e) =>
             {
@@ -312,6 +335,9 @@ namespace Playnite.DesktopApp.ViewModels
                 {
                     pageWanted = e.Uri;
                 }
+
+                loading = e.NavigationId;
+                IsLoading = true;
             };
 
             core.LaunchingExternalUriScheme += (_, e) =>
@@ -357,8 +383,14 @@ namespace Playnite.DesktopApp.ViewModels
                 }
             };
 
-            core.NavigationCompleted += (_, __) =>
+            core.NavigationCompleted += (_, e) =>
             {
+                // One that was canceled, or overtaken by another, ends without ending the one under way.
+                if (e.NavigationId == loading)
+                {
+                    IsLoading = false;
+                }
+
                 RestartCookieTimer();
 
                 // Going somewhere wakes a suspended page: unseen, it rests again.
@@ -405,6 +437,7 @@ namespace Playnite.DesktopApp.ViewModels
 
             // The page opens right away; the extensions loaded before are in the browser already.
             edgeStarted = true;
+            CommandManager.InvalidateRequerySuggested();
             WatchWindow();
             if (!Address.IsNullOrEmpty())
             {
@@ -490,6 +523,39 @@ namespace Playnite.DesktopApp.ViewModels
             catch (Exception e) when (e is InvalidOperationException || e is ObjectDisposedException)
             {
                 return null;
+            }
+        }
+
+        /// <summary>What a button of the bar does to the page, when there is one.</summary>
+        private void OnPage(Action<CoreWebView2> action)
+        {
+            try
+            {
+                var core = GetCore();
+                if (core != null)
+                {
+                    action(core);
+                }
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Debug(e, "The page of the browser didn't do what its button asked.");
+            }
+        }
+
+        /// <summary>False without an engine, so the buttons of the bar stay off.</summary>
+        private bool PageAllows(Func<CoreWebView2, bool> question)
+        {
+            try
+            {
+                var core = GetCore();
+                return core != null && question(core);
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                // Asked between the failure of the engine and its replacement.
+                logger.Debug(e, "Failed to ask the browser of Edge about its page.");
+                return false;
             }
         }
 
