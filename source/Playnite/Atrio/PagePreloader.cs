@@ -84,9 +84,6 @@ namespace Playnite.Atrio
         /// </summary>
         public Func<bool> SnapshotPending { get; set; }
 
-        /// <summary>When the user last touched anything, by the clock of this preloader.</summary>
-        public DateTime LastInput => lastInput;
-
         /// <summary>
         /// Called as the program starts. The page takes its memory once it's built, so it is built ahead from the
         /// start only for who opened it in any of the last <see cref="RunsKept"/> runs. For the rest, from their

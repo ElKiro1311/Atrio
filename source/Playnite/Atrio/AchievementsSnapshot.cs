@@ -8,6 +8,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -154,6 +157,15 @@ namespace Playnite.Atrio
             }
         }
 
+        /// <summary>The saved picture, read once what is being saved has been written.</summary>
+        public static Task<(BitmapSource Image, SnapshotKey Key)> LoadLatest()
+        {
+            lock (saving)
+            {
+                return lastSave.ContinueWith(_ => Load(), TaskScheduler.Default);
+            }
+        }
+
         /// <summary>Saves the picture with its key in one file, written at once. Meant for another thread.</summary>
         public static bool Save(BitmapSource source, SnapshotKey key, string path = null)
         {
@@ -196,39 +208,50 @@ namespace Playnite.Atrio
             }
         }
 
-        /// <summary>Encodes and saves what was captured, off the thread of the window. Disposes it when done.</summary>
+        private static readonly object saving = new object();
+        private static Task lastSave = Task.CompletedTask;
+
+        /// <summary>
+        /// Encodes and saves what was captured, off the thread of the window. Disposes it when done. One save at
+        /// a time and in the order asked: a page may be printed again while its last print is still being written.
+        /// </summary>
         public static Task SaveCaptured(CapturedSnapshot captured, SnapshotKey key)
         {
-            return Task.Run(() =>
+            lock (saving)
             {
-                try
+                return lastSave = lastSave.ContinueWith(_ => SaveNow(captured, key), TaskScheduler.Default);
+            }
+        }
+
+        private static void SaveNow(CapturedSnapshot captured, SnapshotKey key)
+        {
+            try
+            {
+                if (captured?.Drawing != null)
                 {
-                    if (captured?.Drawing != null)
+                    // Pixels to PNG once; the key is a text chunk on those bytes, not a second encoding.
+                    if (!IsBlankOrSingleColour(captured.Drawing))
                     {
-                        // Pixels to PNG once; the key is a text chunk on those bytes, not a second encoding.
-                        if (!IsBlankOrSingleColour(captured.Drawing))
+                        using (var stream = new MemoryStream())
                         {
-                            using (var stream = new MemoryStream())
-                            {
-                                captured.Drawing.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-                                SaveRawPng(stream.ToArray(), key);
-                            }
-                        }
-                        else
-                        {
-                            logger.Debug("Achievements picture came out all one colour; nothing saved.");
+                            captured.Drawing.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                            SaveRawPng(stream.ToArray(), key);
                         }
                     }
-                    else if (captured?.Source != null && !IsBlankOrSingleColour(captured.Source))
+                    else
                     {
-                        Save(captured.Source, key);
+                        logger.Debug("Achievements picture came out all one colour; nothing saved.");
                     }
                 }
-                finally
+                else if (captured?.Source != null && !IsBlankOrSingleColour(captured.Source))
                 {
-                    captured?.Dispose();
+                    Save(captured.Source, key);
                 }
-            });
+            }
+            finally
+            {
+                captured?.Dispose();
+            }
         }
 
         // PW_RENDERFULLCONTENT: the window's own drawing, with the colours the window drew, even covered.
@@ -469,6 +492,128 @@ namespace Playnite.Atrio
             var bytes = new byte[stride * source.PixelHeight];
             source.CopyPixels(bytes, stride, 0);
             return AllSameColour(bytes, stride, source.PixelWidth, source.PixelHeight);
+        }
+
+        // How much a channel of a pixel may change between two prints of a page that has finished drawing.
+        private const int SmallChange = 32;
+
+        /// <summary>What a print looks like: a grid of its pixels, to compare with another one.</summary>
+        public static int[] LookOf(System.Drawing.Bitmap bitmap)
+        {
+            var rect = new System.Drawing.Rectangle(0, 0, bitmap.Width, bitmap.Height);
+            var data = bitmap.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                var stepX = Math.Max(1, bitmap.Width / 256);
+                var stepY = Math.Max(1, bitmap.Height / 256);
+                var look = new int[((bitmap.Width + stepX - 1) / stepX) * ((bitmap.Height + stepY - 1) / stepY)];
+                var at = 0;
+                for (var y = 0; y < bitmap.Height; y += stepY)
+                {
+                    for (var x = 0; x < bitmap.Width; x += stepX)
+                    {
+                        look[at++] = Marshal.ReadInt32(data.Scan0, y * data.Stride + x * 4);
+                    }
+                }
+
+                return look;
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+        }
+
+        /// <summary>
+        /// Whether two prints show the same page, all drawn. Small changes don't count: the glow around icons
+        /// never stops pulsing, while a row, a picture or a chart arriving changes its pixels by far more.
+        /// </summary>
+        public static bool LooksAlike(int[] one, int[] other)
+        {
+            if (one == null || other == null || one.Length != other.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < one.Length; i++)
+            {
+                if (one[i] == other[i])
+                {
+                    continue;
+                }
+
+                for (var shift = 0; shift < 24; shift += 8)
+                {
+                    if (Math.Abs(((one[i] >> shift) & 255) - ((other[i] >> shift) & 255)) > SmallChange)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // The properties with "filter" in their name, looked up once for each type of element.
+        private static readonly Dictionary<Type, System.Reflection.PropertyInfo[]> filterProperties =
+            new Dictionary<Type, System.Reflection.PropertyInfo[]>();
+
+        /// <summary>
+        /// Whether the list is scrolled down or a filter is on it: its picture would not be the page as it opens,
+        /// so no picture is taken of it then. Called on the thread of the window.
+        /// </summary>
+        public static bool ScrolledOrFiltered(FrameworkElement page)
+        {
+            var elements = ElementTreeHelper.FindVisualChildren<FrameworkElement>(page).ToList();
+            foreach (var element in elements)
+            {
+                if (element is ScrollViewer scroll && (scroll.VerticalOffset > 1 || scroll.HorizontalOffset > 1))
+                {
+                    return true;
+                }
+
+                if (element is TextBox box && !string.IsNullOrWhiteSpace(box.Text))
+                {
+                    return true;
+                }
+
+                if (element is DataGrid grid && CollectionViewSource.GetDefaultView(grid.ItemsSource) is System.ComponentModel.ICollectionView view &&
+                    view.Filter != null)
+                {
+                    return true;
+                }
+            }
+
+            // A filter the add-on keeps in a property of its own controls, by its name.
+            foreach (var element in elements)
+            {
+                var type = element.GetType();
+                if (!filterProperties.TryGetValue(type, out var properties))
+                {
+                    filterProperties[type] = properties = type.GetProperties().Where(a => a.GetIndexParameters().Length == 0 &&
+                        a.Name.IndexOf("filter", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+                }
+
+                foreach (var property in properties)
+                {
+                    object value;
+                    try
+                    {
+                        value = property.GetValue(element);
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+
+                    if (value is string text && !string.IsNullOrWhiteSpace(text))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static bool AllSameColour(byte[] bytes, int stride, int width, int height)
@@ -759,33 +904,118 @@ namespace Playnite.Atrio
     }
 
     /// <summary>
-    /// Decides whether the achievements picture may be attempted for a mounted page instance:
-    /// once per mounted page, never again for that same instance whether the attempt succeeded or not.
+    /// When the picture of a mounted achievements page is taken: as soon as it is whole on screen and still as it
+    /// opened, before anybody gets to touch it. A moment that doesn't serve (not painted yet, pictures on their
+    /// way, scrolled or filtered) spends nothing, so a later one counts. The page is printed again until two
+    /// prints look alike, a bounded number of times, and not after a click or a key in it: from then on it may
+    /// show something else than a page that has just opened. Moving the mouse or the wheel is not touching it.
     /// </summary>
     public sealed class SnapshotCaptureGate
     {
-        private static readonly object Marker = new object();
-        private readonly ConditionalWeakTable<object, object> attempted = new ConditionalWeakTable<object, object>();
+        /// <summary>Prints of one page instance at most, for one whose look never stays the same.</summary>
+        public const int Prints = 8;
 
-        public bool HasAttempted(object page)
+        /// <summary>
+        /// How long the page must have been on screen: just put there, the window may still show what was in its
+        /// place, and its print would be that.
+        /// </summary>
+        public static readonly TimeSpan Painted = TimeSpan.FromMilliseconds(250);
+
+        private sealed class Page
         {
-            return page != null && attempted.TryGetValue(page, out _);
+            public bool Watched;
+            public bool Touched;
+            public bool Done;
+            public int Printed;
+            public int Scrolls;
+            public int[] Look;
         }
 
+        private readonly ConditionalWeakTable<object, Page> pages = new ConditionalWeakTable<object, Page>();
+
+        /// <summary>Notes what is done to the page from now on. Once for each page instance.</summary>
+        public void Watch(UIElement page)
+        {
+            var state = pages.GetOrCreateValue(page);
+            if (state.Watched)
+            {
+                return;
+            }
+
+            state.Watched = true;
+            page.PreviewMouseDown += (_, __) => state.Touched = true;
+            page.PreviewTouchDown += (_, __) => state.Touched = true;
+            page.PreviewKeyDown += (_, e) => state.Touched |= !IsModifier(e.Key);
+            page.PreviewMouseWheel += (_, __) => state.Scrolls++;
+        }
+
+        private static bool IsModifier(Key key)
+        {
+            return key == Key.System || key == Key.LeftShift || key == Key.RightShift || key == Key.LeftCtrl ||
+                key == Key.RightCtrl || key == Key.LeftAlt || key == Key.RightAlt || key == Key.LWin || key == Key.RWin;
+        }
+
+        /// <summary>Whether the page may still give a picture, so it is worth looking at it now and then.</summary>
         public bool ShouldStartTimer(object page)
         {
-            return page != null && !HasAttempted(page);
-        }
-
-        public bool TryBeginAttempt(object page)
-        {
-            if (page == null || HasAttempted(page))
+            if (page == null)
             {
                 return false;
             }
 
-            attempted.Add(page, Marker);
+            return !pages.TryGetValue(page, out var state) || !state.Done && !state.Touched && state.Printed < Prints;
+        }
+
+        /// <summary>
+        /// Whether to print the page now. <paramref name="busy"/> says whether what it shows is still on its way,
+        /// and <paramref name="changed"/> whether it is scrolled or filtered; they are only asked if the rest allows.
+        /// Only a yes counts as one of the prints of the page.
+        /// </summary>
+        public bool TryBeginAttempt(object page, TimeSpan shownFor, Func<bool> busy, Func<bool> changed)
+        {
+            if (!ShouldStartTimer(page) || shownFor < Painted || busy() || changed())
+            {
+                return false;
+            }
+
+            pages.GetOrCreateValue(page).Printed++;
             return true;
+        }
+
+        /// <summary>Whether a click or a key reached the page.</summary>
+        public bool IsTouched(object page)
+        {
+            return page != null && pages.TryGetValue(page, out var state) && state.Touched;
+        }
+
+        /// <summary>How many times the wheel was turned over the page: a print taken across a turn is not good.</summary>
+        public int Scrolls(object page)
+        {
+            return page != null && pages.TryGetValue(page, out var state) ? state.Scrolls : 0;
+        }
+
+        /// <summary>
+        /// A good print of the page, as <see cref="AchievementsSnapshot.LookOf"/> sees it. True if it is to be
+        /// saved. One that looks like the last one kept means the page is all drawn and saved: it is done with.
+        /// </summary>
+        public bool Keep(object page, int[] look)
+        {
+            var state = pages.GetOrCreateValue(page);
+            if (AchievementsSnapshot.LooksAlike(state.Look, look))
+            {
+                state.Done = true;
+                state.Look = null;
+                return false;
+            }
+
+            state.Look = look;
+            return true;
+        }
+
+        /// <summary>No more pictures of this page instance.</summary>
+        public void Finish(object page)
+        {
+            pages.GetOrCreateValue(page).Done = true;
         }
     }
 }

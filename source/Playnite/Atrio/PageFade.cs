@@ -85,6 +85,12 @@ namespace Playnite.Atrio
             return view != null && states.TryGetValue(view, out var state) && state.Raise != null && !state.Fading;
         }
 
+        /// <summary>Whether the page is not whole on screen yet: waiting to show up, or showing up.</summary>
+        public static bool IsShowing(FrameworkElement view)
+        {
+            return view != null && states.TryGetValue(view, out var state) && state.Raise != null;
+        }
+
         /// <summary>
         /// Keeps <paramref name="under"/>, what is on screen now, below a prepared page until that one has shown up:
         /// it goes out as the page comes in. <paramref name="done"/> is called once, when it isn't needed anymore.

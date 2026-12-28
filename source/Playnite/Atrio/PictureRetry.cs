@@ -2,6 +2,7 @@ using Playnite.SDK;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
@@ -35,6 +36,7 @@ namespace Playnite.Atrio
             DependencyProperty.RegisterAttached("Asked", typeof(Asked), typeof(PictureRetry), new PropertyMetadata(null));
 
         private static bool watching;
+        private static PictureRetry current;
 
         private readonly RoutedEvent ready;
         private readonly DependencyProperty address;
@@ -77,6 +79,7 @@ namespace Playnite.Atrio
                 }
 
                 retry.Register();
+                current = retry;
             }
             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
             {
@@ -96,6 +99,20 @@ namespace Playnite.Atrio
             var load = loader?.GetMethod("StartLoadAsync", any, null, new[] { typeof(DependencyObject) }, null);
             return ready == null || address == null || loading == null || load == null ? null :
                 new PictureRetry(ready, address, loading, load, service);
+        }
+
+        /// <summary>
+        /// Whether some picture on view under the element is still on its way: a picture of it now would have a
+        /// hole there. False when the add-on has no loader to ask.
+        /// </summary>
+        public static bool AnyLoading(DependencyObject element)
+        {
+            return current?.LoadingUnder(element) == true;
+        }
+
+        internal bool LoadingUnder(DependencyObject element)
+        {
+            return ElementTreeHelper.FindVisualChildren<Image>(element).Any(a => a.IsVisible && a.GetValue(loading) != null);
         }
 
         // The loader says so each time it puts something in an image, and also when that something is nothing.

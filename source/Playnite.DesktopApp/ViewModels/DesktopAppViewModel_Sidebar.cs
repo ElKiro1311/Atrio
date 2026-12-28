@@ -8,6 +8,7 @@ using Playnite.SDK.Plugins;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
@@ -235,6 +236,11 @@ namespace Playnite.DesktopApp.ViewModels
         private readonly SnapshotCaptureGate achievementsCaptureGate = new SnapshotCaptureGate();
         private bool achievementsCapturePending;
         private DateTime achievementsShownAt;
+        // When the page was last taken off the screen, to tell whether a print under way was made before that.
+        private long achievementsLeftAt;
+        // Often while the page has just come up, and seldom once it has stayed a while without giving a picture.
+        private static readonly TimeSpan achievementsLookOften = TimeSpan.FromMilliseconds(250);
+        private static readonly TimeSpan achievementsLookSeldom = TimeSpan.FromSeconds(2);
 
         /// <summary>What shows the page of the tab. The window sets it.</summary>
         internal PageKeeper Pages { get; set; }
@@ -355,8 +361,9 @@ namespace Playnite.DesktopApp.ViewModels
             item.Closed = () =>
             {
                 closed?.Invoke();
-                // No picture on the way out: the page may be scrolled, filtered or sorted by then, and the
-                // freshly mounted one starts at the top with nothing on. The timer stops here too.
+                // No picture on the way out: the page may be scrolled, filtered or sorted by then. It was taken
+                // as the page came up, and the freshly mounted one starts at the top with nothing on.
+                achievementsLeftAt = Stopwatch.GetTimestamp();
                 StopAchievementsCaptureTimer();
                 // Reading again for the next visit stays: it was let go of on the swap, and the page may be
                 // thrown away while away (its minutes, a new day, changed data) with the picture still to show.
@@ -621,7 +628,7 @@ namespace Playnite.DesktopApp.ViewModels
             }
 
             achievementsSnapshotLoading = true;
-            _ = Task.Run(() => AchievementsSnapshot.Load()).ContinueWith(task =>
+            _ = AchievementsSnapshot.LoadLatest().ContinueWith(task =>
             {
                 App.SyncContext.Post(_ =>
                 {
@@ -646,23 +653,23 @@ namespace Playnite.DesktopApp.ViewModels
         {
             if (achievementsCaptureTimer == null)
             {
-                achievementsCaptureTimer = new DispatcherTimer(DispatcherPriority.Background)
-                {
-                    Interval = TimeSpan.FromSeconds(1)
-                };
+                achievementsCaptureTimer = new DispatcherTimer(DispatcherPriority.Background);
                 achievementsCaptureTimer.Tick += (_, __) =>
                 {
                     try
                     {
-                        CaptureAchievementsIfQuiet();
+                        CaptureAchievementsNow();
                     }
                     catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                     {
+                        StopAchievementsCaptureTimer();
                         LogManager.GetLogger().Error(e, "Failed to save the picture of the achievements page.");
                     }
                 };
             }
 
+            achievementsCaptureGate.Watch(achievementsShownPage);
+            achievementsCaptureTimer.Interval = achievementsLookOften;
             achievementsCaptureTimer.Start();
         }
 
@@ -671,89 +678,84 @@ namespace Playnite.DesktopApp.ViewModels
             achievementsCaptureTimer?.Stop();
         }
 
-        // The page on screen, filled and left alone for a couple of seconds since it was mounted: that is
-        // when its picture is tried, once per mounted page instance. Whatever happens, there is no retry.
-        private void CaptureAchievementsIfQuiet()
-        {
-            var now = DateTime.Now;
-            if (achievementsCapturePending ||
-                now - achievementsShownAt < TimeSpan.FromSeconds(2) ||
-                achievementsPreloader != null && now - achievementsPreloader.LastInput < TimeSpan.FromSeconds(2))
-            {
-                return;
-            }
-
-            CaptureAchievementsNow();
-        }
-
+        // The page on screen, as soon as it is filled and drawn and before anybody touches it, so that going
+        // elsewhere or scrolling right away doesn't leave the next start without its picture.
         private void CaptureAchievementsNow()
         {
             var page = achievementsShownPage;
-            if (page == null || Pages == null || !ReferenceEquals(Pages.Page, page) || !AchievementsFilled(page))
+            if (!achievementsCaptureGate.ShouldStartTimer(page))
             {
+                StopAchievementsCaptureTimer();
                 return;
             }
 
-            // Page is filled and quiet: stop the timer and spend this page's single attempt.
-            StopAchievementsCaptureTimer();
-            if (!achievementsCaptureGate.TryBeginAttempt(page))
+            var shownFor = DateTime.Now - achievementsShownAt;
+            if (shownFor > TimeSpan.FromSeconds(10) && achievementsCaptureTimer.Interval != achievementsLookSeldom)
             {
-                return;
+                achievementsCaptureTimer.Interval = achievementsLookSeldom;
             }
 
-            if (AchievementsScrolledOrFiltered(page))
+            if (achievementsCapturePending || Pages == null || !ReferenceEquals(Pages.Page, page) ||
+                PageFade.IsShowing(page) || !AchievementsFilled(page) ||
+                System.Windows.Window.GetWindow(page)?.WindowState == WindowState.Minimized)
             {
-                LogManager.GetLogger().Debug("Achievements picture skipped: list is scrolled or filtered.");
                 return;
             }
 
             var key = CurrentSnapshotKey();
-            if (key == null)
+            if (key == null || !achievementsCaptureGate.TryBeginAttempt(page, shownFor,
+                () => PictureRetry.AnyLoading(page), () => AchievementsSnapshot.ScrolledOrFiltered(page)))
             {
                 return;
             }
 
             if (!AchievementsSnapshot.WindowOnScreen(page))
             {
-                // No screen to print from, as in the test bench: render it, as before.
-                var captured = AchievementsSnapshot.Capture(page);
-                if (captured == null)
+                // No screen to print from, as in the test bench: render it, once.
+                var rendered = AchievementsSnapshot.Capture(page);
+                if (rendered != null)
                 {
-                    return;
+                    achievementsCaptureGate.Finish(page);
+                    _ = AchievementsSnapshot.SaveCaptured(rendered, key);
                 }
 
-                _ = AchievementsSnapshot.SaveCaptured(captured, key);
                 return;
             }
 
             // Take the handle and the page rectangle here, print the window off this thread, and on the way
-            // back check that nothing has changed since: same page, same size, nothing touched.
+            // back check that the print is of the page as it was: not scrolled, touched or gone meanwhile.
             var request = AchievementsSnapshot.BeginPrintCapture(page);
-            if (request == null || achievementsCapturePending)
+            if (request == null)
             {
                 return;
             }
 
             achievementsCapturePending = true;
-            var state = AchievementsPageState(page);
-            var lastInput = achievementsPreloader?.LastInput ?? DateTime.MinValue;
-            _ = Task.Run(() => AchievementsSnapshot.CaptureViaPrintWindow(request)).ContinueWith(task =>
+            var scrolls = achievementsCaptureGate.Scrolls(page);
+            var asked = Stopwatch.GetTimestamp();
+            _ = Task.Run(() =>
+            {
+                var printed = AchievementsSnapshot.CaptureViaPrintWindow(request);
+                var printedAt = Stopwatch.GetTimestamp();
+                return (Picture: printed, At: printedAt, Look: printed == null ? null : AchievementsSnapshot.LookOf(printed.Drawing));
+            }).ContinueWith(task =>
             {
                 App.SyncContext.Post(_ =>
                 {
                     achievementsCapturePending = false;
-                    var captured = task.Status == TaskStatus.RanToCompletion ? task.Result : null;
+                    var captured = task.Status == TaskStatus.RanToCompletion ? task.Result.Picture : null;
                     if (captured == null)
                     {
                         return;
                     }
 
+                    // Leaving the page doesn't spoil a print that was already made by then.
+                    var there = achievementsLeftAt > asked ? achievementsLeftAt > task.Result.At :
+                        ReferenceEquals(Pages?.Page, page);
                     var nowKey = CurrentSnapshotKey();
-                    var still = ReferenceEquals(Pages?.Page, page) && ReferenceEquals(achievementsShownPage, page) &&
-                        nowKey != null && key.Matches(nowKey) &&
-                        (achievementsPreloader?.LastInput ?? DateTime.MinValue) == lastInput &&
-                        AchievementsPageState(page) == state && !AchievementsScrolledOrFiltered(page);
-                    if (!still)
+                    if (!there || nowKey == null || !key.Matches(nowKey) || achievementsCaptureGate.IsTouched(page) ||
+                        achievementsCaptureGate.Scrolls(page) != scrolls || AchievementsSnapshot.ScrolledOrFiltered(page) ||
+                        !achievementsCaptureGate.Keep(page, task.Result.Look))
                     {
                         captured.Dispose();
                         return;
@@ -762,89 +764,6 @@ namespace Playnite.DesktopApp.ViewModels
                     _ = AchievementsSnapshot.SaveCaptured(captured, key);
                 }, null);
             }, TaskScheduler.Default);
-        }
-
-        // Whether the list is scrolled down or a filter is on it: its picture would not be the page as it
-        // opens, so no picture is taken of it then.
-        private bool AchievementsScrolledOrFiltered(FrameworkElement page)
-        {
-            foreach (var scroll in ElementTreeHelper.FindVisualChildren<ScrollViewer>(page))
-            {
-                if (scroll.VerticalOffset > 1 || scroll.HorizontalOffset > 1)
-                {
-                    return true;
-                }
-            }
-
-            foreach (var box in ElementTreeHelper.FindVisualChildren<TextBox>(page))
-            {
-                if (!string.IsNullOrWhiteSpace(box.Text))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(page))
-            {
-                if (System.Windows.Data.CollectionViewSource.GetDefaultView(grid.ItemsSource) is System.ComponentModel.ICollectionView view &&
-                    view.Filter != null)
-                {
-                    return true;
-                }
-            }
-
-            // A filter the add-on keeps in a property of its own controls, by its name.
-            foreach (var element in ElementTreeHelper.FindVisualChildren<FrameworkElement>(page))
-            {
-                foreach (var property in element.GetType().GetProperties())
-                {
-                    if (property.GetIndexParameters().Length > 0 ||
-                        property.Name.IndexOf("filter", StringComparison.OrdinalIgnoreCase) < 0)
-                    {
-                        continue;
-                    }
-
-                    object value;
-                    try
-                    {
-                        value = property.GetValue(element);
-                    }
-                    catch (Exception)
-                    {
-                        continue;
-                    }
-
-                    if (value is string text && !string.IsNullOrWhiteSpace(text))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        // What must not have changed while the window was being printed: scrolls, filter texts and views.
-        private string AchievementsPageState(FrameworkElement page)
-        {
-            var state = new StringBuilder();
-            foreach (var scroll in ElementTreeHelper.FindVisualChildren<ScrollViewer>(page))
-            {
-                state.Append(scroll.VerticalOffset.ToString("0.###")).Append(',').Append(scroll.HorizontalOffset.ToString("0.###")).Append(';');
-            }
-
-            foreach (var box in ElementTreeHelper.FindVisualChildren<TextBox>(page))
-            {
-                state.Append(box.Text).Append(';');
-            }
-
-            foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(page))
-            {
-                var view = System.Windows.Data.CollectionViewSource.GetDefaultView(grid.ItemsSource) as System.ComponentModel.ICollectionView;
-                state.Append(view?.Filter == null ? "-" : "+").Append(';');
-            }
-
-            return state.ToString();
         }
 
         private Control CreateAchievementsPage(Func<Control> open)

@@ -3,6 +3,9 @@ using Playnite.Atrio;
 using System;
 using System.IO;
 using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -233,32 +236,177 @@ namespace Playnite.Tests
             Assert.IsTrue(expected.Matches(loaded));
         }
 
+        private static readonly TimeSpan aWhile = TimeSpan.FromSeconds(1);
+
+        private static bool No() => false;
+
+        /// <summary>A page with a list to scroll, a box to filter it and something to click in it.</summary>
+        private static (Grid Page, ScrollViewer List, TextBox Box, Border Card) Page()
+        {
+            var list = new ScrollViewer { Height = 100, Content = new Border { Height = 1000 } };
+            var box = new TextBox();
+            var card = new Border { Height = 20 };
+            var panel = new StackPanel();
+            panel.Children.Add(box);
+            panel.Children.Add(list);
+            panel.Children.Add(card);
+            var page = new Grid();
+            page.Children.Add(panel);
+            Lay(page);
+            return (page, list, box, card);
+        }
+
+        private static void Lay(FrameworkElement page)
+        {
+            page.Measure(new Size(400, 300));
+            page.Arrange(new Rect(0, 0, 400, 300));
+            page.UpdateLayout();
+        }
+
+        private static bool Attempt(SnapshotCaptureGate gate, Grid page)
+        {
+            return gate.TryBeginAttempt(page, aWhile, No, () => AchievementsSnapshot.ScrolledOrFiltered(page));
+        }
+
         [Test]
-        public void AfterAFailedAttemptThereIsNoRetryTest()
+        public void AScrolledPageSpendsNothingAndIsPrintedBackAtTheTopTest()
+        {
+            var gate = new SnapshotCaptureGate();
+            var (page, list, _, _) = Page();
+            list.ScrollToVerticalOffset(300);
+            Lay(page);
+            Assert.IsTrue(AchievementsSnapshot.ScrolledOrFiltered(page));
+
+            for (var i = 0; i < SnapshotCaptureGate.Prints * 2; i++)
+            {
+                Assert.IsFalse(Attempt(gate, page));
+            }
+
+            Assert.IsTrue(gate.ShouldStartTimer(page));
+            list.ScrollToVerticalOffset(0);
+            Lay(page);
+            Assert.IsTrue(Attempt(gate, page));
+        }
+
+        [Test]
+        public void AFilteredPageIsNotPrintedUntilTheFilterIsGoneTest()
+        {
+            var gate = new SnapshotCaptureGate();
+            var (page, _, box, _) = Page();
+            box.Text = "ñu";
+            Assert.IsFalse(Attempt(gate, page));
+
+            box.Text = string.Empty;
+            Assert.IsTrue(Attempt(gate, page));
+        }
+
+        [Test]
+        public void APageNotYetPaintedOrWithPicturesOnTheirWaySpendsNothingTest()
+        {
+            var gate = new SnapshotCaptureGate();
+            var (page, _, _, _) = Page();
+            for (var i = 0; i < SnapshotCaptureGate.Prints * 2; i++)
+            {
+                Assert.IsFalse(gate.TryBeginAttempt(page, SnapshotCaptureGate.Painted - TimeSpan.FromMilliseconds(1), No, No));
+                Assert.IsFalse(gate.TryBeginAttempt(page, aWhile, () => true, No));
+            }
+
+            Assert.IsTrue(gate.TryBeginAttempt(page, SnapshotCaptureGate.Painted, No, No));
+        }
+
+        [Test]
+        public void APageIsPrintedAgainUntilTwoPrintsLookAlikeTest()
         {
             var gate = new SnapshotCaptureGate();
             var page = new object();
 
-            Assert.IsTrue(gate.ShouldStartTimer(page));
-            Assert.IsTrue(gate.TryBeginAttempt(page));
-            // Whether the attempt came out blank, filtered or failed, the same page is never tried again.
+            Assert.IsTrue(gate.TryBeginAttempt(page, aWhile, No, No));
+            Assert.IsTrue(gate.Keep(page, Grey(0)));
+            // Something was still drawing: the next print is another one and takes the place of the first.
+            Assert.IsTrue(gate.TryBeginAttempt(page, aWhile, No, No));
+            Assert.IsTrue(gate.Keep(page, Grey(200)));
+            // A glow that keeps pulsing is not something still drawing.
+            Assert.IsTrue(gate.TryBeginAttempt(page, aWhile, No, No));
+            Assert.IsFalse(gate.Keep(page, Grey(210)));
+
             Assert.IsFalse(gate.ShouldStartTimer(page));
-            Assert.IsFalse(gate.TryBeginAttempt(page));
+            Assert.IsFalse(gate.TryBeginAttempt(page, aWhile, No, No));
         }
 
         [Test]
-        public void ReturningToSamePageDoesNotAskForPictureAndNewPageDoesTest()
+        public void APageThatNeverLooksTheSameIsPrintedABoundedNumberOfTimesTest()
+        {
+            var gate = new SnapshotCaptureGate();
+            var page = new object();
+            for (var i = 0; i < SnapshotCaptureGate.Prints; i++)
+            {
+                Assert.IsTrue(gate.TryBeginAttempt(page, aWhile, No, No));
+                Assert.IsTrue(gate.Keep(page, Grey(i % 2 * 200)));
+            }
+
+            Assert.IsFalse(gate.ShouldStartTimer(page));
+            Assert.IsFalse(gate.TryBeginAttempt(page, aWhile, No, No));
+        }
+
+        [Test]
+        public void TheMouseAndTheWheelDoNotTouchThePageAndAClickDoesTest()
+        {
+            var gate = new SnapshotCaptureGate();
+            var (page, _, _, card) = Page();
+            gate.Watch(page);
+            gate.Watch(page);
+
+            card.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = UIElement.PreviewMouseMoveEvent });
+            card.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+
+            Assert.AreEqual(1, gate.Scrolls(page));
+            Assert.IsFalse(gate.IsTouched(page));
+            Assert.IsTrue(Attempt(gate, page));
+
+            card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseDownEvent });
+
+            Assert.IsTrue(gate.IsTouched(page));
+            Assert.IsFalse(gate.ShouldStartTimer(page));
+            Assert.IsFalse(Attempt(gate, page));
+        }
+
+        [Test]
+        public void ReturningToAPageWithItsPictureDoesNotAskForAnotherAndANewPageDoesTest()
         {
             var gate = new SnapshotCaptureGate();
             var first = new object();
             var preloaded = new object();
 
-            Assert.IsTrue(gate.TryBeginAttempt(first));
+            gate.Finish(first);
+
             Assert.IsFalse(gate.ShouldStartTimer(first));
             Assert.IsTrue(gate.ShouldStartTimer(preloaded));
-            Assert.IsTrue(gate.TryBeginAttempt(preloaded));
-            Assert.IsFalse(gate.ShouldStartTimer(first));
-            Assert.IsFalse(gate.ShouldStartTimer(preloaded));
+            Assert.IsFalse(gate.ShouldStartTimer(null));
+        }
+
+        [Test]
+        public void PrintsLookAlikeWhileNoPixelChangesMuchTest()
+        {
+            using (var one = new System.Drawing.Bitmap(64, 32))
+            using (var other = new System.Drawing.Bitmap(64, 32))
+            {
+                bool Alike() => AchievementsSnapshot.LooksAlike(AchievementsSnapshot.LookOf(one), AchievementsSnapshot.LookOf(other));
+
+                Assert.IsTrue(Alike());
+                other.SetPixel(10, 10, System.Drawing.Color.FromArgb(20, 20, 20));
+                Assert.IsTrue(Alike());
+                other.SetPixel(10, 10, System.Drawing.Color.White);
+                Assert.IsFalse(Alike());
+            }
+
+            Assert.IsFalse(AchievementsSnapshot.LooksAlike(null, Grey(0)));
+            Assert.IsFalse(AchievementsSnapshot.LooksAlike(new int[2], Grey(0)));
+        }
+
+        // The look of a print of one grey pixel.
+        private static int[] Grey(int level)
+        {
+            return new[] { System.Drawing.Color.FromArgb(level, level, level).ToArgb() };
         }
     }
 }
