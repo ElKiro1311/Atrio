@@ -85,6 +85,12 @@ namespace Playnite.Atrio
         public Func<bool> SnapshotPending { get; set; }
 
         /// <summary>
+        /// Whether the user has asked for the page. Then it is not hidden from here any more: whoever waits for it
+        /// needs it mounted until it's shown. Null counts as no.
+        /// </summary>
+        public Func<bool> Wanted { get; set; }
+
+        /// <summary>
         /// Called as the program starts. The page takes its memory once it's built, so it is built ahead from the
         /// start only for who opened it in any of the last <see cref="RunsKept"/> runs. For the rest, from their
         /// first visit: see <see cref="Visited"/>.
@@ -207,6 +213,12 @@ namespace Playnite.Atrio
             if (target == null || !target.IsPreparing(preparing))
             {
                 preparing = null;
+                return;
+            }
+
+            // Asked for and still filling: not allowed to build ahead by now, but it's no longer ahead of anything.
+            if (Wanted?.Invoke() == true)
+            {
                 return;
             }
 

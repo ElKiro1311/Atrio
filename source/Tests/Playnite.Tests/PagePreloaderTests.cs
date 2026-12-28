@@ -352,6 +352,30 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void APageAskedForWhileItFillsIsNotHiddenTest()
+        {
+            var asked = false;
+            preloader.Wanted = () => asked;
+            preloader.Tick(true);
+            var page = kept.Get();
+
+            // The click: the tab is the page's now, so nothing is allowed to be built ahead any more.
+            asked = true;
+            allowed = false;
+            Pass(0.5);
+            Pass(PagePreloader.FillLimit.TotalSeconds);
+            Assert.IsTrue(keeper.IsPreparing(page), "it is waited for: hidden it would never fill");
+
+            // Left before it was ever shown: it goes on as any other being built ahead.
+            asked = false;
+            allowed = true;
+            filled = true;
+            Pass(0.5);
+            Pass(PagePreloader.Settle.TotalSeconds);
+            Assert.IsTrue(PageKeeper.IsAway(page));
+        }
+
+        [Test]
         public void ChangedDataBuildsItAgainOnceTheChangesStopTest()
         {
             preloader.Tick(true);

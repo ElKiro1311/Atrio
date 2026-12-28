@@ -261,6 +261,38 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void PreparingAPageThatWasHiddenBringsItBackUnseenTest()
+        {
+            var keeper = new PageKeeper();
+            var first = new Page(true);
+            var second = new Page(true);
+            Show(keeper, first);
+            Assert.IsFalse(keeper.Prepare(first), "it is on screen");
+            Show(keeper, second);
+            var measures = first.Part.Measures;
+
+            first.Part.InvalidateMeasure();
+            Assert.IsTrue(keeper.Prepare(first));
+            Lay(keeper);
+
+            Assert.IsTrue(keeper.IsPreparing(first));
+            Assert.IsFalse(PageKeeper.IsAway(first.Part));
+            Assert.Greater(first.Part.Measures, measures, "it is laid out again");
+            Assert.AreEqual(1, first.Returns, "what stopped when it was hidden starts again");
+            Assert.AreEqual(1, first.Moves, "it is not mounted again");
+            var slot = (UIElement)first.Parent;
+            Assert.AreEqual(Visibility.Visible, slot.Visibility);
+            Assert.AreEqual(0, slot.Opacity);
+            Assert.IsFalse(slot.IsHitTestVisible);
+            Assert.Less(Panel.GetZIndex(slot), Panel.GetZIndex((UIElement)second.Parent), "under the page on screen");
+            Assert.IsFalse(keeper.Prepare(first), "it is being prepared already");
+            Assert.AreSame(second, keeper.Page);
+
+            keeper.Stow(first);
+            Assert.IsTrue(PageKeeper.IsAway(first.Part));
+        }
+
+        [Test]
         public void APopupOfTheLeftPageIsClosedTest()
         {
             var keeper = new PageKeeper();

@@ -126,11 +126,11 @@ namespace Playnite.Atrio
                 return;
             }
 
-            if (filled(real) || GiveUp?.Invoke() == true)
-            {
-                Swap(real);
-            }
-            else if (now() - since >= Limit)
+            // It may have been put away while it is waited for, or before (left half mounted on an earlier visit):
+            // hidden, it never fills, so it goes on mounting. One let go of because its data changed can't, and is
+            // shown as it is.
+            var mounting = keeper.IsPreparing(real) || keeper.Prepare(real);
+            if (!mounting || filled(real) || GiveUp?.Invoke() == true || now() - since >= Limit)
             {
                 Swap(real);
             }

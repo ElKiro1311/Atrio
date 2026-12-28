@@ -41,7 +41,10 @@ namespace Playnite.Atrio
         public static readonly DependencyProperty KeepProperty = DependencyProperty.RegisterAttached(
             "Keep", typeof(bool), typeof(PageKeeper), new PropertyMetadata(false, OnKeepChanged));
 
-        /// <summary>Raised on a kept page each time it is shown again: it gets no Loaded then.</summary>
+        /// <summary>
+        /// Raised on a kept page each time it is shown again, or mounted again by <see cref="Prepare"/>: it gets no
+        /// Loaded then.
+        /// </summary>
         public static readonly RoutedEvent ReturnedEvent = EventManager.RegisterRoutedEvent(
             "Returned", RoutingStrategy.Direct, typeof(RoutedEventHandler), typeof(PageKeeper));
 
@@ -92,24 +95,33 @@ namespace Playnite.Atrio
         /// <summary>
         /// Mounts a kept page that isn't on screen and lays it out where it will be shown, without showing it, so that
         /// it can read what it shows and build its lists. It's hidden again with <see cref="Stow"/>, or shown as it is
-        /// if the user asks for it first.
+        /// if the user asks for it first. One that was stowed, or left, is brought back to this where it is: hidden, it
+        /// never builds what it is still missing.
         /// </summary>
-        /// <returns>False if the page can't be kept or is already mounted somewhere.</returns>
+        /// <returns>False if the page can't be kept, is mounted somewhere else, or is on screen or being prepared
+        /// already.</returns>
         public bool Prepare(FrameworkElement page)
         {
-            if (!CanKeep || page == null || !GetKeep(page) || page.Parent != null)
+            if (!CanKeep || page == null || !GetKeep(page))
             {
                 return false;
             }
 
-            var slot = new Slot { Child = page, Preparing = true, Opacity = 0, IsHitTestVisible = false };
-            // Nothing in it is reached with the keys or the controller.
-            KeyboardNavigation.SetTabNavigation(slot, KeyboardNavigationMode.None);
-            KeyboardNavigation.SetDirectionalNavigation(slot, KeyboardNavigationMode.None);
-            KeyboardNavigation.SetControlTabNavigation(slot, KeyboardNavigationMode.None);
-            // A page that puts the focus on one of its controls when it opens must not take it from the one in use.
-            slot.PreviewGotKeyboardFocus += RefuseFocus;
-            // Under the page on screen.
+            if (page.Parent is Slot hidden && hidden.Parent == this && hidden.Away)
+            {
+                BeginPreparing(hidden);
+                BringBack(hidden, page);
+                page.RaiseEvent(new RoutedEventArgs(ReturnedEvent, page));
+                return true;
+            }
+
+            if (page.Parent != null)
+            {
+                return false;
+            }
+
+            var slot = new Slot { Child = page };
+            BeginPreparing(slot);
             Children.Insert(0, slot);
             return true;
         }
@@ -134,6 +146,28 @@ namespace Playnite.Atrio
         private static void RefuseFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             e.Handled = true;
+        }
+
+        private void BeginPreparing(Slot slot)
+        {
+            slot.Preparing = true;
+            slot.Opacity = 0;
+            slot.IsHitTestVisible = false;
+            // Nothing in it is reached with the keys or the controller.
+            KeyboardNavigation.SetTabNavigation(slot, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetDirectionalNavigation(slot, KeyboardNavigationMode.None);
+            KeyboardNavigation.SetControlTabNavigation(slot, KeyboardNavigationMode.None);
+            // A page that puts the focus on one of its controls when it opens must not take it from the one in use.
+            slot.PreviewGotKeyboardFocus += RefuseFocus;
+            // Under the page on screen.
+            SetZIndex(slot, 0);
+        }
+
+        private static void BringBack(Slot slot, FrameworkElement page)
+        {
+            slot.Away = false;
+            resumeLayout(slot, page);
+            slot.Visibility = Visibility.Visible;
         }
 
         private static void EndPreparing(Slot slot)
@@ -200,9 +234,7 @@ namespace Playnite.Atrio
             else if (page.Parent is Slot kept && kept.Parent == this)
             {
                 slot = kept;
-                slot.Away = false;
-                resumeLayout(slot, page);
-                slot.Visibility = Visibility.Visible;
+                BringBack(slot, page);
                 current = slot;
                 page.RaiseEvent(new RoutedEventArgs(ReturnedEvent, page));
             }

@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using Playnite.Atrio;
 using System;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -144,6 +145,114 @@ namespace Playnite.Tests
             Assert.IsNull(swap.Front);
             Assert.IsFalse(keeper.IsPreparing(real));
             Assert.IsTrue(PageKeeper.IsAway(real));
+        }
+
+        // What the program mounts behind the front: a page not mounted yet. The swap sees to the rest.
+        private FrameworkElement Mount()
+        {
+            if (real.Parent == null)
+            {
+                keeper.Prepare(real);
+            }
+
+            return real;
+        }
+
+        [Test]
+        public void APagePutAwayWhileItIsWaitedForGoesOnMountingTest()
+        {
+            var front = new ContentControl();
+            swap.Begin(front, Mount, action => action());
+
+            // What whoever was building it ahead of time does once its tab is the open one.
+            keeper.Stow(real);
+            swap.Tick();
+
+            Assert.AreSame(front, keeper.Page, "still empty, still the front");
+            Assert.IsTrue(keeper.IsPreparing(real), "hidden it would never fill");
+
+            filled = true;
+            swap.Tick();
+            Assert.AreSame(real, keeper.Page);
+            Assert.IsFalse(PageKeeper.IsAway(real));
+        }
+
+        [Test]
+        public void ComingBackToAPageLeftHalfMountedMountsItAgainTest()
+        {
+            swap.Begin(new ContentControl(), Mount, action => action());
+            keeper.Page = new ContentControl();
+            swap.Tick();
+            Assert.IsTrue(PageKeeper.IsAway(real));
+
+            var front = new ContentControl();
+            swap.Begin(front, Mount, action => action());
+
+            Assert.AreSame(front, keeper.Page);
+            Assert.IsTrue(keeper.IsPreparing(real));
+            filled = true;
+            swap.Tick();
+            Assert.AreSame(real, keeper.Page);
+        }
+
+        [Test]
+        public void APageLetGoOfWhileItIsWaitedForIsShownAsItIsTest()
+        {
+            var front = new ContentControl();
+            var swapped = (FrameworkElement)null;
+            swap.Swapped += page => swapped = page;
+            swap.Begin(front, Mount, action => action());
+
+            // Its data changed: it is not kept any more, and is taken off.
+            PageKeeper.SetKeep(real, false);
+            swap.Tick();
+
+            Assert.AreSame(real, swapped);
+            Assert.AreSame(real, keeper.Page);
+        }
+
+        // The whole of it as the program has it: a list that only gets its rows while it is laid out, built ahead of
+        // time, and asked for before it has them.
+        [Test]
+        public void AskedForWhileItIsBuiltAheadItGetsItsRowsBehindTheFrontTest()
+        {
+            var time = new DateTime(2026, 12, 25, 12, 0, 0);
+            var asked = false;
+            bool Rows(FrameworkElement page) => ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any();
+            var kept = new KeptPage(() => new ContentControl
+            {
+                Content = new DataGrid { ItemsSource = new[] { "one", "two" } }
+            }, TimeSpan.FromMinutes(10), () => time);
+            using (var preloader = new PagePreloader(kept, () => keeper, () => !asked, Rows, () => time))
+            using (var waiting = new SnapshotPageSwap(keeper, page => keeper.Page = page, Rows, () => time))
+            {
+                preloader.Start();
+                time = time.Add(PagePreloader.QuietInput);
+                preloader.Tick(true);
+                var page = kept.Get();
+                Assert.IsTrue(keeper.IsPreparing(page));
+
+                asked = true;
+                var front = new ContentControl();
+                waiting.Begin(front, () =>
+                {
+                    var current = kept.Get();
+                    if (current.Parent == null)
+                    {
+                        keeper.Prepare(current);
+                    }
+
+                    return current;
+                }, action => action());
+                time = time.AddSeconds(0.5);
+                preloader.Tick(true);
+                waiting.Tick();
+                Lay();
+                waiting.Tick();
+
+                Assert.IsTrue(Rows(page), "it got its rows");
+                Assert.AreSame(page, keeper.Page);
+            }
         }
 
         [Test]

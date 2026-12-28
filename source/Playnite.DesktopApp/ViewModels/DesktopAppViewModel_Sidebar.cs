@@ -824,6 +824,7 @@ namespace Playnite.DesktopApp.ViewModels
                 page => ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any())
             {
                 Ready = AchievementsDataAnswers,
+                Wanted = AchievementsAskedFor,
                 HasValidSnapshot = HasValidAchievementsSnapshot,
                 SnapshotPending = () => achievementsSnapshotLoading || Pages == null || Pages.ActualWidth <= 0
             };
@@ -841,14 +842,19 @@ namespace Playnite.DesktopApp.ViewModels
             StartAchievementsSnapshotLoad();
         }
 
-        private bool CanPrepareAchievements()
+        // From the click on its tab, and while it is the open one.
+        private bool AchievementsAskedFor()
         {
             bool IsAchievements(object tab) => (tab as SidebarWrapperItem)?.SideItem == achievementsSideItem;
+            return IsAchievements(Tabs.OpenId) || IsAchievements(Tabs.PendingId);
+        }
 
+        private bool CanPrepareAchievements()
+        {
             var id = Playnite.Atrio.AtrioInfo.AchievementsPluginId;
             return !IsDisposing &&
                 !Extensions.IsDeferredPluginPending(id) &&
-                !IsAchievements(Tabs.OpenId) && !IsAchievements(Tabs.PendingId) &&
+                !AchievementsAskedFor() &&
                 OpenGames.GetOpenGames().Count == 0 &&
                 !(PlayniteApplication.Current?.GamesEditor?.RunningGames.Count > 0) &&
                 !PagePreloader.AnotherAppHasTheScreen();
