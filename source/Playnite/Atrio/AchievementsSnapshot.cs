@@ -555,12 +555,19 @@ namespace Playnite.Atrio
         }
 
         // The properties with "filter" in their name, looked up once for each type of element.
-        private static readonly Dictionary<Type, System.Reflection.PropertyInfo[]> filterProperties =
-            new Dictionary<Type, System.Reflection.PropertyInfo[]>();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Task<System.Reflection.PropertyInfo[]>> filterProperties =
+            new System.Collections.Concurrent.ConcurrentDictionary<Type, Task<System.Reflection.PropertyInfo[]>>();
+
+        private static Task<System.Reflection.PropertyInfo[]> FilterPropertiesOf(Type type)
+        {
+            return Task.Run(() => type.GetProperties().Where(a => a.GetIndexParameters().Length == 0 &&
+                a.Name.IndexOf("filter", StringComparison.OrdinalIgnoreCase) >= 0).ToArray());
+        }
 
         /// <summary>
-        /// Whether the list is scrolled down or a filter is on it: its picture would not be the page as it opens,
-        /// so no picture is taken of it then. Called on the thread of the window.
+        /// Whether the list is scrolled down or a filter is on it, or that is not known yet because a lookup
+        /// below is still running: its picture would not be the page as it opens (or might not be), so no
+        /// picture is taken of it then and nothing is spent. Called on the thread of the window.
         /// </summary>
         public static bool ScrolledOrFiltered(FrameworkElement page)
         {
@@ -584,14 +591,38 @@ namespace Playnite.Atrio
                 }
             }
 
-            // A filter the add-on keeps in a property of its own controls, by its name.
+            // A filter the add-on keeps in a property of its own controls, by its name. Looking up the
+            // properties of every type in the page took tens of milliseconds the first time, on the thread
+            // of the window, and froze it: each type is looked up once, off that thread, and until its list
+            // is ready the page counts as not known to be clean, so the picture is put off (and a print
+            // already made is thrown away) rather than taken of a filtered page; the next look, a tick
+            // later, asks it for real. Every type is still visited below, so all the lookups are started
+            // by the first look and run at once.
+            var lookupPending = false;
             foreach (var element in elements)
             {
                 var type = element.GetType();
-                if (!filterProperties.TryGetValue(type, out var properties))
+                if (!filterProperties.TryGetValue(type, out var lookup))
                 {
-                    filterProperties[type] = properties = type.GetProperties().Where(a => a.GetIndexParameters().Length == 0 &&
-                        a.Name.IndexOf("filter", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+                    lookup = filterProperties.GetOrAdd(type, FilterPropertiesOf);
+                }
+
+                if (!lookup.IsCompleted)
+                {
+                    lookupPending = true;
+                    continue;
+                }
+
+                System.Reflection.PropertyInfo[] properties;
+                try
+                {
+                    properties = lookup.Result;
+                }
+                catch (Exception)
+                {
+                    filterProperties.TryRemove(type, out _);
+                    lookupPending = true;
+                    continue;
                 }
 
                 foreach (var property in properties)
@@ -613,7 +644,7 @@ namespace Playnite.Atrio
                 }
             }
 
-            return false;
+            return lookupPending;
         }
 
         private static bool AllSameColour(byte[] bytes, int stride, int width, int height)

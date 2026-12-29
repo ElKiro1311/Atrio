@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using Playnite.Atrio;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows;
@@ -268,6 +269,17 @@ namespace Playnite.Tests
             return gate.TryBeginAttempt(page, aWhile, No, () => AchievementsSnapshot.ScrolledOrFiltered(page));
         }
 
+        // Until every type in the page has been looked up: while a lookup runs, the page counts as not
+        // known to be clean. Only for a page that is clean in every other way.
+        private static void UntilLookedUp(Grid page)
+        {
+            var wait = Stopwatch.StartNew();
+            while (AchievementsSnapshot.ScrolledOrFiltered(page) && wait.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(10);
+            }
+        }
+
         [Test]
         public void AScrolledPageSpendsNothingAndIsPrintedBackAtTheTopTest()
         {
@@ -285,6 +297,7 @@ namespace Playnite.Tests
             Assert.IsTrue(gate.ShouldStartTimer(page));
             list.ScrollToVerticalOffset(0);
             Lay(page);
+            UntilLookedUp(page);
             Assert.IsTrue(Attempt(gate, page));
         }
 
@@ -297,7 +310,70 @@ namespace Playnite.Tests
             Assert.IsFalse(Attempt(gate, page));
 
             box.Text = string.Empty;
+            UntilLookedUp(page);
             Assert.IsTrue(Attempt(gate, page));
+        }
+
+        /// <summary>An element of its own, as the add-on's are, with a filter kept in a property of its name.</summary>
+        private sealed class FilteredPanel : Grid
+        {
+            public string FilterText { get; set; }
+        }
+
+        [Test]
+        public void AFilterKeptInAPropertyOfItsOwnElementIsFoundOnceLookedUpTest()
+        {
+            // The properties of each type are looked up off the thread of the window, once: until the lookup
+            // is ready the page is not known to be clean, and once ready the filter in the property is found.
+            var panel = new FilteredPanel { FilterText = "ñu" };
+            var page = new Grid();
+            page.Children.Add(panel);
+            Lay(page);
+
+            Assert.IsTrue(AchievementsSnapshot.ScrolledOrFiltered(page));
+
+            panel.FilterText = string.Empty;
+            UntilLookedUp(page);
+            Assert.IsFalse(AchievementsSnapshot.ScrolledOrFiltered(page));
+
+            panel.FilterText = "ñu";
+            Assert.IsTrue(AchievementsSnapshot.ScrolledOrFiltered(page));
+        }
+
+        /// <summary>An element of its own that no other test uses, so its lookup starts with this test.</summary>
+        private sealed class DeferredPanel : Grid
+        {
+            public string FilterText { get; set; }
+        }
+
+        [Test]
+        public void AFilterStillBeingLookedUpSpendsNoPrintTest()
+        {
+            // While the lookup of a type runs, a page filtered through it must not begin a print, and
+            // beginning none spends none: when the filter goes and the lookup is done, every print is
+            // still there to spend.
+            var panel = new DeferredPanel { FilterText = "ñu" };
+            var page = new Grid();
+            page.Children.Add(panel);
+            Lay(page);
+            var gate = new SnapshotCaptureGate();
+
+            for (var i = 0; i < SnapshotCaptureGate.Prints * 2; i++)
+            {
+                Assert.IsFalse(Attempt(gate, page));
+            }
+
+            Assert.IsTrue(gate.ShouldStartTimer(page));
+
+            panel.FilterText = string.Empty;
+            UntilLookedUp(page);
+            for (var i = 0; i < SnapshotCaptureGate.Prints; i++)
+            {
+                Assert.IsTrue(Attempt(gate, page));
+            }
+
+            Assert.IsFalse(Attempt(gate, page));
+            Assert.IsFalse(gate.ShouldStartTimer(page));
         }
 
         [Test]
@@ -361,6 +437,7 @@ namespace Playnite.Tests
 
             Assert.AreEqual(1, gate.Scrolls(page));
             Assert.IsFalse(gate.IsTouched(page));
+            UntilLookedUp(page);
             Assert.IsTrue(Attempt(gate, page));
 
             card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseDownEvent });
