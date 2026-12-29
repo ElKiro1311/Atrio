@@ -77,6 +77,8 @@
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\PlayerActivityTests.cs" Link="PlayerActivityTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\DeferredPluginsTests.cs" Link="DeferredPluginsTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\ThumbnailCacheTests.cs" Link="ThumbnailCacheTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\ImageCollectionTests.cs" Link="ImageCollectionTests.cs" />
+    <Compile Include="..\..\..\source\Tests\Playnite.Tests\AchievementsPageLookTests.cs" Link="AchievementsPageLookTests.cs" />
     <Compile Include="..\..\..\source\Tests\Playnite.Tests\_TestTools\TestDateTimes.cs" Link="TestDateTimes.cs" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Configuration" />

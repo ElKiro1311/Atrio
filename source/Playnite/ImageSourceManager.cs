@@ -74,6 +74,13 @@ namespace Playnite
 
         private static void Collect()
         {
+            if (database?.Games?.Any(a => a.IsLaunching) == true)
+            {
+                // A game is starting: its first seconds must not stop for a collection. Try again once it has started.
+                quietTimer.Change(QuietBeforeCollectingMs, Timeout.Infinite);
+                return;
+            }
+
             Interlocked.Exchange(ref loadedSinceCollection, 0);
             // In the background, so that nothing on screen waits for it.
             GC.Collect(2, GCCollectionMode.Forced, false);

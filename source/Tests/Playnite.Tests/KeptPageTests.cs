@@ -2,6 +2,7 @@ using NUnit.Framework;
 using Playnite.Atrio;
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -201,6 +202,106 @@ namespace Playnite.Tests
                 kept.Dispose();
                 Directory.Delete(folder, true);
             }
+        }
+
+        [Test]
+        public void AFolderMadeAfterOpeningIsWatchedTooTest()
+        {
+            var folder = Path.Combine(TestContext.CurrentContext.TestDirectory, "kept-page-" + Guid.NewGuid().ToString("N"));
+            var kept = Create();
+            try
+            {
+                kept.Watch(folder);
+                var first = kept.Get();
+                Directory.CreateDirectory(folder);
+                Assert.IsTrue(PumpUntil(() => IsWatching(kept, folder)), "the folder made later is watched");
+                // The folder appeared: the page made before it may be out of date.
+                Assert.IsTrue(PumpUntil(() =>
+                {
+                    var current = kept.Get();
+                    return !ReferenceEquals(current, first);
+                }), "the folder made later lets go of the page made without it");
+                var page = kept.Get();
+
+                File.WriteAllText(Path.Combine(folder, "config.json"), "{}");
+
+                Assert.IsTrue(PumpUntil(() => !PageKeeper.GetKeep(page)), "a file written after is noticed");
+            }
+            finally
+            {
+                kept.Dispose();
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, true);
+                }
+            }
+        }
+
+        [Test]
+        public void AFolderMovedIntoPlaceAlreadyFullIsNoticedTest()
+        {
+            var folder = Path.Combine(TestContext.CurrentContext.TestDirectory, "kept-page-" + Guid.NewGuid().ToString("N"));
+            var full = folder + "-full";
+            Directory.CreateDirectory(full);
+            File.WriteAllText(Path.Combine(full, "config.json"), "{}");
+            var kept = Create();
+            try
+            {
+                kept.Watch(folder);
+                var page = kept.Get();
+                Assert.IsFalse(IsWatching(kept, folder));
+
+                Directory.Move(full, folder);
+
+                Assert.IsTrue(PumpUntil(() => !PageKeeper.GetKeep(page)), "the folder moved into place already full lets go of the page");
+            }
+            finally
+            {
+                kept.Dispose();
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, true);
+                }
+                if (Directory.Exists(full))
+                {
+                    Directory.Delete(full, true);
+                }
+            }
+        }
+
+        [Test]
+        public void AClosedPageNeverStartsWatchingAgainTest()
+        {
+            var folder = Path.Combine(TestContext.CurrentContext.TestDirectory, "kept-page-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            var kept = Create();
+            try
+            {
+                kept.Watch(folder);
+                kept.Get();
+                kept.Dispose();
+
+                // A folder notice queued before closing runs after Dispose.
+                typeof(KeptPage).GetMethod("StartWatching", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(kept, null);
+
+                var watcher = typeof(KeptPage).GetField("watcher", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(kept);
+                var waiting = typeof(KeptPage).GetField("waiting", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(kept);
+                Assert.IsNull(watcher, "a closed page does not watch its folder again");
+                Assert.IsNull(waiting, "a closed page does not wait for its folder again");
+            }
+            finally
+            {
+                kept.Dispose();
+                Directory.Delete(folder, true);
+            }
+        }
+
+        private static bool IsWatching(KeptPage kept, string folder)
+        {
+            var field = typeof(KeptPage).GetField("watcher", BindingFlags.NonPublic | BindingFlags.Instance);
+            var watcher = field?.GetValue(kept) as FileSystemWatcher;
+            return watcher != null && string.Equals(Path.GetFullPath(watcher.Path), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase);
         }
     }
 }

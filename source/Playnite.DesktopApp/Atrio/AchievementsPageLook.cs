@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -72,8 +73,10 @@ namespace Playnite.DesktopApp.Atrio
             ["PlayAch.Brush.Progress.Track"] = "AtrioCardBrush"
         };
 
-        private static Panel buttonsHome;
-        private static FrameworkElement buttons;
+        // The page and its buttons come and go with the kept page, so they are held weakly: the last one shown must
+        // not stay in memory once the page is let go of.
+        private static WeakReference<Panel> buttonsHome;
+        private static WeakReference<FrameworkElement> buttons;
         private static bool registered;
 
         /// <summary>
@@ -82,8 +85,8 @@ namespace Playnite.DesktopApp.Atrio
         /// </summary>
         public static void Register(Panel home, FrameworkElement atrioButtons)
         {
-            buttonsHome = home;
-            buttons = atrioButtons;
+            buttonsHome = home == null ? null : new WeakReference<Panel>(home);
+            buttons = atrioButtons == null ? null : new WeakReference<FrameworkElement>(atrioButtons);
             if (!registered)
             {
                 EventManager.RegisterClassHandler(typeof(UserControl), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnLoaded));
@@ -250,35 +253,47 @@ namespace Playnite.DesktopApp.Atrio
         private static void MoveButtons(UserControl overview)
         {
             var refresh = (overview.FindName("RefreshModeSelectionButton") as FrameworkElement)?.Parent as Panel;
-            if (buttons == null || !(refresh?.Parent is Panel header))
+            if (!(refresh?.Parent is Panel header) || !TryGetTarget(buttons, out var atrioButtons))
             {
                 return;
             }
 
             refresh.Visibility = Visibility.Collapsed;
-            if (buttons.Parent == header)
+            if (atrioButtons.Parent == header)
             {
                 return;
             }
 
-            (buttons.Parent as Panel)?.Children.Remove(buttons);
-            buttons.HorizontalAlignment = HorizontalAlignment.Left;
-            buttons.VerticalAlignment = VerticalAlignment.Center;
-            buttons.Margin = new Thickness(12, 0, 0, 0);
-            header.Children.Add(buttons);
+            (atrioButtons.Parent as Panel)?.Children.Remove(atrioButtons);
+            atrioButtons.HorizontalAlignment = HorizontalAlignment.Left;
+            atrioButtons.VerticalAlignment = VerticalAlignment.Center;
+            atrioButtons.Margin = new Thickness(12, 0, 0, 0);
+            header.Children.Add(atrioButtons);
 
             overview.Unloaded += (_, __) => overview.Dispatcher.BeginInvoke(new Action(() =>
             {
                 // A page that leaves for good, like when the add-on builds it again, gives the buttons back.
-                if (!overview.IsLoaded && buttons.Parent == header && buttonsHome?.IsLoaded == true)
+                if (!overview.IsLoaded && atrioButtons.Parent == header &&
+                    TryGetTarget(buttonsHome, out var home) && home.IsLoaded)
                 {
-                    header.Children.Remove(buttons);
-                    buttons.HorizontalAlignment = HorizontalAlignment.Right;
-                    buttons.VerticalAlignment = VerticalAlignment.Top;
-                    buttons.Margin = HomeMargin;
-                    buttonsHome.Children.Add(buttons);
+                    header.Children.Remove(atrioButtons);
+                    atrioButtons.HorizontalAlignment = HorizontalAlignment.Right;
+                    atrioButtons.VerticalAlignment = VerticalAlignment.Top;
+                    atrioButtons.Margin = HomeMargin;
+                    home.Children.Add(atrioButtons);
                 }
             }), DispatcherPriority.Background);
+        }
+
+        private static bool TryGetTarget<T>(WeakReference<T> reference, out T target) where T : class
+        {
+            if (reference != null)
+            {
+                return reference.TryGetTarget(out target);
+            }
+
+            target = null;
+            return false;
         }
 
         /// <summary>
@@ -483,7 +498,9 @@ namespace Playnite.DesktopApp.Atrio
             }
         }
 
-        private static LocalDates localDates;
+        // Kept weakly by its original converter: the converters belong to the page, and must go with it.
+        private static readonly ConditionalWeakTable<IMultiValueConverter, LocalDates> localDates =
+            new ConditionalWeakTable<IMultiValueConverter, LocalDates>();
 
         /// <summary>The cells of a table that show a date of the add-on take it written by <see cref="LocalDates"/>.</summary>
         private static void LocalizeDates(DataGrid grid)
@@ -507,12 +524,12 @@ namespace Playnite.DesktopApp.Atrio
                 return;
             }
 
-            if (localDates?.Original != converter)
+            var local = new MultiBinding
             {
-                localDates = new LocalDates(converter);
-            }
-
-            var local = new MultiBinding { Converter = localDates, ConverterParameter = binding.ConverterParameter, Mode = BindingMode.OneWay };
+                Converter = localDates.GetValue(converter, original => new LocalDates(original)),
+                ConverterParameter = binding.ConverterParameter,
+                Mode = BindingMode.OneWay
+            };
             foreach (var part in binding.Bindings)
             {
                 local.Bindings.Add(part);

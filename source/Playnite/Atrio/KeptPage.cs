@@ -25,6 +25,9 @@ namespace Playnite.Atrio
         private long changed;
         private string folder;
         private FileSystemWatcher watcher;
+        private FileSystemWatcher waiting;
+        private bool disposed;
+        private readonly object watchLock = new object();
 
         /// <param name="build">Makes a new page.</param>
         /// <param name="life">For what no notice tells, like a text that says how long ago something was.</param>
@@ -107,8 +110,15 @@ namespace Playnite.Atrio
 
         public void Dispose()
         {
-            watcher?.Dispose();
-            watcher = null;
+            lock (watchLock)
+            {
+                disposed = true;
+                folder = null;
+                watcher?.Dispose();
+                watcher = null;
+                waiting?.Dispose();
+                waiting = null;
+            }
         }
 
         // A page on screen stays there, and is taken off when the user leaves it.
@@ -125,24 +135,89 @@ namespace Playnite.Atrio
         // Also before the first page, so that what is being written is known by whoever builds it ahead of time.
         internal void StartWatching()
         {
-            if (watcher != null || folder == null || !Directory.Exists(folder))
+            lock (watchLock)
+            {
+                if (disposed || watcher != null || folder == null)
+                {
+                    return;
+                }
+
+                if (!Directory.Exists(folder))
+                {
+                    WaitForFolder();
+                    return;
+                }
+
+                var pending = waiting;
+                waiting = null;
+                pending?.Dispose();
+
+                var created = new FileSystemWatcher(folder)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                };
+                created.Changed += (_, e) => FileChanged(e.Name);
+                created.Created += (_, e) => FileChanged(e.Name);
+                created.Deleted += (_, e) => FileChanged(e.Name);
+                created.Renamed += (_, e) => FileChanged(e.Name);
+                // Too many changes to tell them one by one.
+                created.Error += (_, __) => Invalidate();
+                created.EnableRaisingEvents = true;
+                watcher = created;
+                // The folder may have been made and filled before this watch started, or moved into place already full.
+                if (pending != null)
+                {
+                    Invalidate();
+                }
+            }
+        }
+
+        // The add-on may make its folder some time after the page is built: watch where it will appear, and switch
+        // to the folder itself as soon as it does.
+        private void WaitForFolder()
+        {
+            if (waiting != null)
             {
                 return;
             }
 
-            var created = new FileSystemWatcher(folder)
+            var parent = Path.GetDirectoryName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            while (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+            {
+                var up = Path.GetDirectoryName(parent);
+                if (string.IsNullOrEmpty(up) || up == parent)
+                {
+                    parent = null;
+                    break;
+                }
+
+                parent = up;
+            }
+
+            if (string.IsNullOrEmpty(parent))
+            {
+                return;
+            }
+
+            var pending = new FileSystemWatcher(parent)
             {
                 IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName
             };
-            created.Changed += (_, e) => FileChanged(e.Name);
-            created.Created += (_, e) => FileChanged(e.Name);
-            created.Deleted += (_, e) => FileChanged(e.Name);
-            created.Renamed += (_, e) => FileChanged(e.Name);
-            // Too many changes to tell them one by one.
-            created.Error += (_, __) => Invalidate();
-            created.EnableRaisingEvents = true;
-            watcher = created;
+            var appeared = new Action(() =>
+            {
+                if (Directory.Exists(folder))
+                {
+                    ThreadPool.QueueUserWorkItem(_ => StartWatching());
+                }
+            });
+            pending.Created += (_, __) => appeared();
+            pending.Renamed += (_, __) => appeared();
+            pending.EnableRaisingEvents = true;
+            waiting = pending;
+            // The folder may have been made between the check above and the watch starting.
+            appeared();
         }
 
         // Only reading already writes to these: the logs and the shared memory of a SQLite database.
