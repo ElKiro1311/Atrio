@@ -382,7 +382,7 @@ namespace Playnite.DesktopApp.ViewModels
                 if (achievementsPage.IsCurrent)
                 {
                     var current = (Control)achievementsPage.Get();
-                    if (AchievementsFilled(current))
+                    if (AchievementsDressed(current))
                     {
                         achievementsShownPage = current;
                         achievementsShownAt = DateTime.Now;
@@ -423,7 +423,8 @@ namespace Playnite.DesktopApp.ViewModels
                 var front = MakeAchievementsFront();
                 achievementsSwap?.Dispose();
                 achievementsSwap = new SnapshotPageSwap(Pages,
-                    page => ActiveView = page as Control, AchievementsFilled)
+                    page => ActiveView = page as Control, AchievementsFilled,
+                    dressed: page => Atrio.AchievementsPageLook.IsDressed(page))
                 {
                     GiveUp = AchievementsDataKnownEmpty
                 };
@@ -484,6 +485,12 @@ namespace Playnite.DesktopApp.ViewModels
         private bool AchievementsFilled(FrameworkElement page)
         {
             return page != null && ElementTreeHelper.FindVisualChildren<DataGridRow>(page).Any();
+        }
+
+        // Filled and with the whole look of Atrio already on: the picture stays up until then.
+        private bool AchievementsDressed(FrameworkElement page)
+        {
+            return AchievementsFilled(page) && Atrio.AchievementsPageLook.IsDressed(page);
         }
 
         // Asked again until it answers: false while the answer is still coming, and also when there is no data.

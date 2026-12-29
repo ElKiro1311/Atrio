@@ -23,26 +23,37 @@ namespace Playnite.Atrio
         private readonly PageKeeper keeper;
         private readonly Action<FrameworkElement> show;
         private readonly Func<FrameworkElement, bool> filled;
+        private readonly Func<FrameworkElement, bool> dressed;
         private readonly Func<DateTime> now;
         private DispatcherTimer timer;
         private FrameworkElement real;
         private DateTime since;
+        private DateTime? filledSince;
 
         public SnapshotPageSwap(PageKeeper keeper, Action<FrameworkElement> show,
-            Func<FrameworkElement, bool> filled, Func<DateTime> now = null)
+            Func<FrameworkElement, bool> filled, Func<DateTime> now = null,
+            Func<FrameworkElement, bool> dressed = null)
         {
             this.keeper = keeper ?? throw new ArgumentNullException(nameof(keeper));
             this.show = show ?? throw new ArgumentNullException(nameof(show));
             this.filled = filled ?? throw new ArgumentNullException(nameof(filled));
+            this.dressed = dressed;
             this.now = now ?? (() => DateTime.Now);
             PollInterval = TimeSpan.FromMilliseconds(100);
             Limit = TimeSpan.FromMinutes(2);
+            DressLimit = TimeSpan.FromSeconds(2);
         }
 
         public TimeSpan PollInterval { get; set; }
 
         /// <summary>How long the front may stay up while the real page mounts behind it.</summary>
         public TimeSpan Limit { get; set; }
+
+        /// <summary>
+        /// How long the front may stay up once the real page is already filled but still reports not dressed:
+        /// if the look never finishes (for instance after an add-on update), the page is shown anyway.
+        /// </summary>
+        public TimeSpan DressLimit { get; set; }
 
         /// <summary>
         /// Whether waiting is pointless and the real page should be shown as it is: the page of an add-on
@@ -72,6 +83,7 @@ namespace Playnite.Atrio
 
             Front = front;
             since = now();
+            filledSince = null;
             show(front);
             afterPaint(() =>
             {
@@ -130,7 +142,31 @@ namespace Playnite.Atrio
             // hidden, it never fills, so it goes on mounting. One let go of because its data changed can't, and is
             // shown as it is.
             var mounting = keeper.IsPreparing(real) || keeper.Prepare(real);
-            if (!mounting || filled(real) || GiveUp?.Invoke() == true || now() - since >= Limit)
+            var isFilled = filled(real);
+            var isDressed = false;
+            var currentTime = now();
+            if (isFilled)
+            {
+                if (filledSince == null)
+                {
+                    filledSince = currentTime;
+                }
+
+                isDressed = dressed == null || dressed(real);
+            }
+            else
+            {
+                filledSince = null;
+            }
+
+            var dressTimedOut = isFilled && !isDressed && currentTime - filledSince.Value >= DressLimit;
+            if (dressTimedOut)
+            {
+                logger.Warn($"Page is filled but not dressed after {DressLimit.TotalSeconds:0.##}s; showing it anyway.");
+            }
+
+            if (!mounting || (isFilled && isDressed) || dressTimedOut ||
+                GiveUp?.Invoke() == true || currentTime - since >= Limit)
             {
                 Swap(real);
             }
@@ -181,6 +217,7 @@ namespace Playnite.Atrio
         {
             timer?.Stop();
             timer = null;
+            filledSince = null;
         }
 
         private static void FocusInto(FrameworkElement page)

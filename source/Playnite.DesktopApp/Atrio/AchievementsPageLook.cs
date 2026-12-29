@@ -73,6 +73,17 @@ namespace Playnite.DesktopApp.Atrio
             ["PlayAch.Brush.Progress.Track"] = "AtrioCardBrush"
         };
 
+        private sealed class Dressing
+        {
+            public bool Applied;
+            public int Pending;
+            public int Passes;
+        }
+
+        // What the look still has to do on each page of the add-on, held weakly: once the page is let go of, so is it.
+        private static readonly ConditionalWeakTable<FrameworkElement, Dressing> dressings =
+            new ConditionalWeakTable<FrameworkElement, Dressing>();
+
         // The page and its buttons come and go with the kept page, so they are held weakly: the last one shown must
         // not stay in memory once the page is let go of.
         private static WeakReference<Panel> buttonsHome;
@@ -128,8 +139,114 @@ namespace Playnite.DesktopApp.Atrio
             }
         }
 
+        /// <summary>
+        /// Whether the page already has the whole look and none of its tidying is still on its way: the cards and the
+        /// rows as Atrio draws them, without the columns it hides or the dates it writes. False until the page has
+        /// been dressed and every pass its tables asked for has finished.
+        /// </summary>
+        public static bool IsDressed(FrameworkElement page)
+        {
+            if (!ThemeWantsIt())
+            {
+                return true;
+            }
+
+            if (page == null)
+            {
+                return false;
+            }
+
+            var overviews = page.GetType().FullName == OverviewType ?
+                new[] { page } :
+                ElementTreeHelper.FindVisualChildren<FrameworkElement>(page).Where(a => a.GetType().FullName == OverviewType).ToArray();
+            if (overviews.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (var overview in overviews)
+            {
+                if (!dressings.TryGetValue(overview, out var dressing) || !dressing.Applied ||
+                    dressing.Passes == 0 || dressing.Pending != 0)
+                {
+                    return false;
+                }
+
+                if (!LooksDressed(overview))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // The page itself already as Atrio dresses it: its dates are written in its language and the columns it
+        // hides are gone. Every table is looked at, not only the ones that said they were being tidied, so the page
+        // is never shown with the look half on even if a pass was missed.
+        private static bool LooksDressed(FrameworkElement overview)
+        {
+            var keyProperty = overview.GetType().Assembly.GetType("PlayniteAchievements.Views.Helpers.ColumnVisibilityHelper")?.
+                GetField("ColumnKeyProperty", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as DependencyProperty;
+            var needsTidy = false;
+            foreach (var name in new[] { "GameSummariesGridControl", "RecentAchievementsDataGrid", "GameAchievementsGrid" })
+            {
+                if (!(overview.FindName(name) is FrameworkElement list))
+                {
+                    continue;
+                }
+
+                var listNeedsTidy = false;
+                foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(list))
+                {
+                    if (name == "GameSummariesGridControl" && keyProperty != null && !HasCaptures(grid.ItemsSource))
+                    {
+                        foreach (var column in grid.Columns)
+                        {
+                            if ((column.GetValue(keyProperty) as string) == "Captures" && column.Visibility != Visibility.Collapsed)
+                            {
+                                listNeedsTidy = true;
+                            }
+                        }
+                    }
+
+                    foreach (var text in ElementTreeHelper.FindVisualChildren<TextBlock>(grid))
+                    {
+                        if (HasOriginalDates(text, TextBlock.TextProperty))
+                        {
+                            listNeedsTidy = true;
+                        }
+                    }
+
+                    foreach (var cell in ElementTreeHelper.FindVisualChildren<DataGridCell>(grid))
+                    {
+                        if (HasOriginalDates(cell, FrameworkElement.ToolTipProperty))
+                        {
+                            listNeedsTidy = true;
+                        }
+                    }
+                }
+
+                if (listNeedsTidy)
+                {
+                    needsTidy = true;
+                    TidyColumns(list, name);
+                }
+            }
+
+            return !needsTidy;
+        }
+
+        private static bool HasOriginalDates(DependencyObject target, DependencyProperty property)
+        {
+            var binding = BindingOperations.GetMultiBinding(target, property);
+            return binding?.Converter != null && binding.Converter.GetType().Name == "DateDisplayModeConverter";
+        }
+
         private static void Apply(UserControl overview)
         {
+            var dressing = dressings.GetOrCreateValue(overview);
+            dressing.Applied = true;
             foreach (var pair in Brushes)
             {
                 overview.Resources[pair.Key] = pair.Value == null ? (Brush)System.Windows.Media.Brushes.Transparent :
@@ -182,7 +299,7 @@ namespace Playnite.DesktopApp.Atrio
                     }
 
                     list.Margin = new Thickness(8, 0, 8, 10);
-                    WatchColumns(list, name);
+                    WatchColumns(list, name, dressing);
                 }
             }
 
@@ -371,13 +488,20 @@ namespace Playnite.DesktopApp.Atrio
         private static readonly DependencyProperty WatchedProperty =
             DependencyProperty.RegisterAttached("Watched", typeof(bool), typeof(AchievementsPageLook), new PropertyMetadata(false));
 
+        // Incremented each time WatchColumns scans a list for its DataGrid tables; used by tests to verify
+        // LayoutUpdated is detached once the table is found.
+        private static int attachCalls;
+
         /// <summary>
         /// The add-on lays out its columns and reads its display settings when a list loads and when it gets
         /// new rows, like after choosing a game, so the columns are tidied after each of those.
         /// </summary>
-        private static void WatchColumns(FrameworkElement list, string name)
+        private static void WatchColumns(FrameworkElement list, string name, Dressing dressing)
         {
             var pending = false;
+            var layoutWatched = false;
+            EventHandler onLayoutUpdated = null;
+
             void Schedule()
             {
                 if (pending)
@@ -386,18 +510,29 @@ namespace Playnite.DesktopApp.Atrio
                 }
 
                 pending = true;
+                dressing.Pending++;
                 list.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     pending = false;
-                    TidyColumns(list, name);
+                    try
+                    {
+                        TidyColumns(list, name);
+                    }
+                    finally
+                    {
+                        dressing.Passes++;
+                        dressing.Pending--;
+                    }
                 }), DispatcherPriority.ContextIdle);
             }
 
-            void Watch()
+            bool Attach()
             {
-                Schedule();
+                attachCalls++;
+                var found = false;
                 foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(list))
                 {
+                    found = true;
                     if (!(bool)grid.GetValue(WatchedProperty))
                     {
                         grid.SetValue(WatchedProperty, true);
@@ -409,23 +544,86 @@ namespace Playnite.DesktopApp.Atrio
                                 Schedule();
                             }
                         };
+                        Schedule();
                     }
+                }
+
+                return found;
+            }
+
+            void StopWatchingLayout()
+            {
+                if (layoutWatched)
+                {
+                    layoutWatched = false;
+                    list.LayoutUpdated -= onLayoutUpdated;
                 }
             }
 
-            Watch();
-            if (!(bool)list.GetValue(WatchedProperty))
+            void StartWatchingLayout()
             {
-                // A list that waits hidden, like the one of the chosen game, builds its table when it shows.
-                list.SetValue(WatchedProperty, true);
-                list.IsVisibleChanged += (_, __) =>
+                if (!layoutWatched)
                 {
-                    if (list.IsVisible)
-                    {
-                        list.Dispatcher.BeginInvoke(new Action(Watch), DispatcherPriority.Loaded);
-                    }
-                };
+                    layoutWatched = true;
+                    list.LayoutUpdated += onLayoutUpdated;
+                }
             }
+
+            void OnLayoutUpdated(object sender, EventArgs e)
+            {
+                if (Attach())
+                {
+                    StopWatchingLayout();
+                }
+            }
+
+            onLayoutUpdated = OnLayoutUpdated;
+
+            void Watch()
+            {
+                var found = Attach();
+                if (!(bool)list.GetValue(WatchedProperty))
+                {
+                    // A list that waits hidden, like the one of the chosen game, builds its table when it shows.
+                    list.SetValue(WatchedProperty, true);
+                    if (!found)
+                    {
+                        // The table of the list is made in its template, after the page has loaded: look for it as
+                        // it lays out, and stop listening as soon as it is found and watched.
+                        StartWatchingLayout();
+                    }
+
+                    list.IsVisibleChanged += (_, __) =>
+                    {
+                        if (list.IsVisible)
+                        {
+                            list.Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (Attach())
+                                {
+                                    StopWatchingLayout();
+                                }
+                                else
+                                {
+                                    StartWatchingLayout();
+                                }
+
+                                // Re-tidy columns and dates once whenever a list becomes visible again, even if its
+                                // tables were already watched.
+                                Schedule();
+                            }), DispatcherPriority.Loaded);
+                        }
+                        else
+                        {
+                            StopWatchingLayout();
+                        }
+                    };
+                }
+
+                Schedule();
+            }
+
+            Watch();
         }
 
         /// <summary>
