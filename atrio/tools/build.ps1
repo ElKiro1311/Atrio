@@ -59,7 +59,6 @@ if (-not $env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = Join-Path $tools 'nuget' }
 
 $projects = 'Playnite.DesktopApp\Playnite.DesktopApp.csproj',
             'Playnite.FullscreenApp\Playnite.FullscreenApp.csproj',
-            'Playnite.BrowserProcess\Playnite.BrowserProcess.csproj',
             'Atrio.Updater\Atrio.Updater.csproj'
 $temporary = Join-Path $root 'output\build\'
 if (Test-Path $temporary) { Remove-Item $temporary -Recurse -Force }
@@ -95,11 +94,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to build the bridge to OptiScaler Clien
 
 Push-Location $temporary
 # The same that Playnite's official build does with these files.
-Remove-Item 'System.Management.Automation.dll', 'Windows.winmd', 'CefSharp.BrowserSubprocess.exe', 'crash_reporter.cfg' -Force -ErrorAction SilentlyContinue
+Remove-Item 'System.Management.Automation.dll', 'Windows.winmd' -Force -ErrorAction SilentlyContinue
 Get-ChildItem -Filter '*.pdb' | Remove-Item -Force
 
 # Only the file's name changes. The assembly's identity is still Playnite's, which is what add-ons and themes refer to.
-$names = @{ 'Playnite.DesktopApp' = 'Atrio'; 'Playnite.FullscreenApp' = 'Atrio.Fullscreen'; 'Playnite.BrowserProcess' = 'Atrio.Browser' }
+$names = @{ 'Playnite.DesktopApp' = 'Atrio'; 'Playnite.FullscreenApp' = 'Atrio.Fullscreen' }
 foreach ($old in $names.Keys) {
     foreach ($extension in 'exe', 'exe.config') {
         if (Test-Path "$old.$extension") { Move-Item "$old.$extension" "$($names[$old]).$extension" -Force }
@@ -120,8 +119,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to leave out what nothing uses' }
 # with the English ones). The loose copies of add-ons that read their own files stay out of the zips.
 & $python (Join-Path $root 'atrio\tools\pack_texts.py') $temporary
 if ($LASTEXITCODE -ne 0) { throw 'Failed to pack the add-on texts and the emulator sheets' }
-# The .NET libraries go to lib\ (the three .config files probe there); the root keeps the programs, Playnite.dll,
-# Playnite.SDK.dll, CefSharp and the native libraries. After prune.py, which compares the add-ons with the root.
+# The .NET libraries go to lib\ (the .config files probe there); the root keeps the programs, Playnite.dll,
+# Playnite.SDK.dll and the native libraries. After prune.py, which compares the add-ons with the root.
 & $python (Join-Path $root 'atrio\tools\to_lib.py') $temporary
 if ($LASTEXITCODE -ne 0) { throw 'Failed to move the libraries to lib' }
 

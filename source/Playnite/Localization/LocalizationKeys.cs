@@ -1,4 +1,4 @@
-///
+﻿///
 /// DO NOT MODIFY! Automatically generated via buildLocConstants.ps1 script.
 /// 
 namespace Playnite
@@ -2196,7 +2196,6 @@ namespace Playnite
         /// <summary>
         /// Failed to initialize web view component. Playnite cannot continue with startup process.
         /// </summary>
-        public const string CefSharpInitError = "LOCCefSharpInitError";
         /// <summary>
         /// Cannot import emulators due to missing or corrupted definition file.
         /// </summary>

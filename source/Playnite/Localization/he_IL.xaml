@@ -605,10 +605,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">לא ניתן לפתוח קישור, URL לא תקין.</sys:String>
     <sys:String x:Key="LOCAppStartupError">נכשלה הפעלת האפליקציה.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">נכשל באתחול רכיב תצוגת הרשת. פליינייט לא יכול להמשיך עם תהליך האתחול
-
-למידע נוסף:
-https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">לא ניתן לייבא אמולטורים כתוצאה מקובץ הגדרות חסר ו/או פגום</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">ביצוע פעולת תפריט נכשלה</sys:String>
     <!--GameEdit-->

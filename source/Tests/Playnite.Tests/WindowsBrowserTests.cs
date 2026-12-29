@@ -1,9 +1,11 @@
-using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.Web.WebView2.Core;
 using NUnit.Framework;
 using Playnite.SDK;
 using Playnite.WebView;
 using System;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 
 namespace Playnite.Tests
 {
@@ -28,7 +30,6 @@ namespace Playnite.Tests
             createdBy = null;
             availabilityChecks = 0;
             factory.WindowsCreator = (viewSettings, offscreen) => { createdBy = "windows"; return null; };
-            factory.CefCreator = (viewSettings, offscreen) => { createdBy = "cef"; return null; };
         }
 
         private void Available(bool available)
@@ -61,33 +62,18 @@ namespace Playnite.Tests
         }
 
         [Test]
-        public void SwitchOffAlwaysCefTest()
+        public void SettingAlwaysReadsWindowsBrowserTest()
         {
-            Assert.IsTrue(settings.StoreWebViewsUseWindowsBrowser, "The switch is on by default.");
+            // There is no other browser any more: the setting reads true whatever an older file carried,
+            // and the factory asks for the Windows browser either way.
+            Assert.IsTrue(settings.StoreWebViewsUseWindowsBrowser, "The Windows browser is the only one.");
             settings.StoreWebViewsUseWindowsBrowser = false;
+            Assert.IsTrue(settings.StoreWebViewsUseWindowsBrowser, "Turning it off no longer does anything.");
 
             Available(true);
             factory.CreateOffscreenView();
-            Assert.AreEqual("cef", createdBy);
-
-            factory.CreateView(new WebViewSettings());
-            Assert.AreEqual("cef", createdBy);
-
-            Available(false);
-            factory.CreateOffscreenView();
-            Assert.AreEqual("cef", createdBy);
-        }
-
-        [Test]
-        public void SwitchOffDoesNotEvenAskTest()
-        {
-            settings.StoreWebViewsUseWindowsBrowser = false;
-            Available(true);
-
-            factory.CreateOffscreenView();
-
-            Assert.AreEqual(0, availabilityChecks,
-                "With the switch off the factory must not ask for the Windows browser, let alone create it.");
+            Assert.AreEqual("windows", createdBy);
+            Assert.Greater(availabilityChecks, 0, "The factory asks whether the Windows browser is there.");
         }
 
         [Test]
@@ -112,45 +98,132 @@ namespace Playnite.Tests
             Assert.AreEqual("windows", createdBy);
         }
 
-        [Test]
-        public void SwitchOnAndBrowserGoneCefTest()
+        // The bare test program has no Application resources merged, so GetString answers with a marker there.
+        // Load the English texts (LocSource.xaml) the way the apps do, when they can be found, so the words
+        // resolve; the file checks below stay strict either way.
+        private static string FindLocalizationFile(string fileName)
         {
-            settings.StoreWebViewsUseWindowsBrowser = true;
-            Available(false);
+            var candidates = new System.Collections.Generic.List<string>();
+            var app = typeof(WindowsBrowserTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "AtrioApp")?.Value;
+            if (!string.IsNullOrEmpty(app))
+            {
+                candidates.Add(Path.Combine(app, "Localization", fileName));
+            }
 
-            factory.CreateOffscreenView();
-            Assert.AreEqual("cef", createdBy, "Without WebView2 the stores go back to Chromium by themselves.");
+            candidates.Add(Path.Combine(PlaynitePaths.LocalizationsPath, fileName));
+            foreach (var start in new[] { AppDomain.CurrentDomain.BaseDirectory, Directory.GetCurrentDirectory() })
+            {
+                var dir = new DirectoryInfo(start);
+                for (var i = 0; i < 12 && dir != null; i++)
+                {
+                    candidates.Add(Path.Combine(dir.FullName, "source", "Playnite", "Localization", fileName));
+                    dir = dir.Parent;
+                }
+            }
 
-            factory.CreateView(new WebViewSettings());
-            Assert.AreEqual("cef", createdBy);
+            return candidates.FirstOrDefault(File.Exists);
+        }
+
+        private static string LocalizedWords(string fileName, string key)
+        {
+            var path = FindLocalizationFile(fileName);
+            Assert.IsNotNull(path, $"The texts {fileName} could not be found (not in the build under test, not in the source tree).");
+            var match = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path),
+                $@"x:Key=""{key}"">(.*?)</sys:String>");
+            Assert.IsTrue(match.Success, $"{fileName} carries no text for {key}.");
+            return match.Groups[1].Value;
+        }
+
+        private static void EnsureEnglishTextsLoaded()
+        {
+            try
+            {
+                var current = ResourceProvider.GetString(WebViewUnavailable.MissingMessageKey);
+                if (current != null && current.Contains("WebView2"))
+                {
+                    return;
+                }
+
+                var path = FindLocalizationFile(PlaynitePaths.EngLocSourceFileName);
+                if (path == null)
+                {
+                    return;
+                }
+
+                var application = System.Windows.Application.Current ?? new System.Windows.Application();
+                application.Resources.MergedDictionaries.Add(
+                    new System.Windows.ResourceDictionary { Source = new Uri(path, UriKind.Absolute) });
+            }
+            catch (Exception)
+            {
+                // No usable Application on this thread: the file checks below still cover the texts.
+            }
         }
 
         [Test]
-        public void BrowserGoneWhileCreatingFallsBackTest()
+        public void BrowserGoneReturnsUnavailableViewTest()
         {
-            settings.StoreWebViewsUseWindowsBrowser = true;
+            Available(false);
+            EnsureEnglishTextsLoaded();
+
+            using (var view = factory.CreateOffscreenView() as WebViewUnavailable)
+            {
+                Assert.IsNotNull(view, "Without WebView2 the factory still hands back a view, never nothing.");
+                Assert.IsNull(createdBy, "No browser view was created.");
+                Assert.AreEqual(ResourceProvider.GetString(WebViewUnavailable.MissingMessageKey), view.GetPageText(),
+                    "The missing-browser words come from the language texts, not from a fixed string in code.");
+                var english = LocalizedWords(PlaynitePaths.EngLocSourceFileName, WebViewUnavailable.MissingMessageKey);
+                StringAssert.Contains("WebView2", english);
+                StringAssert.Contains("developer.microsoft.com/microsoft-edge/webview2", english);
+                // With the texts merged (as in the apps) the view shows them; without any Application in this
+                // bare program it shows the provider's marker, which is the same lookup, unresolved.
+                Assert.IsTrue(view.GetPageText() == english || view.GetPageText() == $"<!{WebViewUnavailable.MissingMessageKey}!>",
+                    $"Unexpected missing-browser words: {view.GetPageText()}");
+                Assert.AreEqual(view.GetPageText(), view.EvaluateScriptAsync("1").GetAwaiter().GetResult().Message);
+                Assert.IsEmpty(view.GetCookies());
+            }
+        }
+
+        [Test]
+        public void MissingBrowserWordsExistInSpanishTest()
+        {
+            var key = WebViewUnavailable.MissingMessageKey;
+            var spanish = LocalizedWords("es_ES.xaml", key);
+            var english = LocalizedWords(PlaynitePaths.EngLocSourceFileName, key);
+            StringAssert.Contains("WebView2", spanish);
+            StringAssert.Contains("developer.microsoft.com/microsoft-edge/webview2", spanish,
+                "The Spanish text keeps the same address to install WebView2.");
+            Assert.AreNotEqual(english, spanish, "The Spanish text is a translation, not the English words copied over.");
+        }
+
+        [Test]
+        public void BrowserGoneWhileCreatingReturnsUnavailableTest()
+        {
             Available(true);
             factory.WindowsCreator = (viewSettings, offscreen) => throw new WebView2RuntimeNotFoundException("gone");
 
-            factory.CreateOffscreenView();
-
-            Assert.AreEqual("cef", createdBy);
+            using (var view = factory.CreateOffscreenView())
+            {
+                Assert.IsInstanceOf<WebViewUnavailable>(view);
+            }
         }
 
         [Test]
-        public void AnyCreationFailureFallsBackTest()
+        public void AnyCreationFailureReturnsUnavailableTest()
         {
-            settings.StoreWebViewsUseWindowsBrowser = true;
             Available(true);
             var attempts = 0;
             // Not a missing runtime: a folder without permission, a full disk, an old WebView2 missing an
-            // interface. Whatever creation throws, the store must come up in Chromium -- after one retry with a
-            // new environment, so exactly two attempts.
+            // interface. Whatever creation throws, the view comes up saying what is missing -- after one
+            // retry with a new environment, so exactly two attempts. Atrio does not close over it.
             factory.WindowsCreator = (viewSettings, offscreen) => { attempts++; throw new InvalidOperationException("cannot create"); };
 
-            factory.CreateOffscreenView();
+            using (var view = factory.CreateOffscreenView())
+            {
+                Assert.IsInstanceOf<WebViewUnavailable>(view);
+            }
 
-            Assert.AreEqual("cef", createdBy);
             Assert.AreEqual(2, attempts, "One attempt with the saved environment and one with a new one.");
         }
 
@@ -201,327 +274,105 @@ namespace Playnite.Tests
             Assert.IsFalse(Directory.Exists(folder), "Making the environment object creates nothing on disk.");
         }
 
-        private sealed class TestDispatcherHost : IDisposable
-        {
-            private readonly System.Threading.Thread thread;
-            public System.Windows.Threading.Dispatcher Dispatcher { get; }
-
-            public TestDispatcherHost()
-            {
-                System.Windows.Threading.Dispatcher dispatcher = null;
-                var ready = new System.Threading.ManualResetEventSlim();
-                thread = new System.Threading.Thread(() =>
-                {
-                    dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
-                    ready.Set();
-                    System.Windows.Threading.Dispatcher.Run();
-                });
-                thread.SetApartmentState(System.Threading.ApartmentState.STA);
-                thread.IsBackground = true;
-                thread.Name = "Atrio test UI";
-                thread.Start();
-                if (!ready.Wait(TimeSpan.FromSeconds(10)))
-                {
-                    throw new TimeoutException("Test UI dispatcher did not start within 10 seconds.");
-                }
-
-                Dispatcher = dispatcher;
-            }
-
-            public void InvokeWithTimeout(Action action, TimeSpan timeout)
-            {
-                Exception failure = null;
-                var op = Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try
-                    {
-                        action();
-                    }
-                    catch (Exception ex)
-                    {
-                        failure = ex;
-                    }
-                }));
-
-                var status = op.Wait(timeout);
-                if (status != System.Windows.Threading.DispatcherOperationStatus.Completed)
-                {
-                    throw new TimeoutException($"Dispatcher action did not finish within {timeout.TotalSeconds:0.#} seconds (status: {status}).");
-                }
-
-                if (failure != null)
-                {
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-                }
-            }
-
-            public void Dispose()
-            {
-                try
-                {
-                    if (!Dispatcher.HasShutdownStarted)
-                    {
-                        Dispatcher.InvokeShutdown();
-                    }
-                }
-                catch
-                {
-                }
-
-                thread.Join(TimeSpan.FromSeconds(10));
-            }
-        }
-
-        private static (bool init, bool attempted) GetCefState()
-        {
-            var type = typeof(CefTools);
-            var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-            return ((bool)type.GetField("isInitialized", flags).GetValue(null),
-                    (bool)type.GetField("attempted", flags).GetValue(null));
-        }
-
-        private static void SetCefState(bool init, bool attempted)
-        {
-            var type = typeof(CefTools);
-            var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-            type.GetField("isInitialized", flags).SetValue(null, init);
-            type.GetField("attempted", flags).SetValue(null, attempted);
-        }
-
-        private static (bool windowsOn, char activeSide, System.Threading.Tasks.Task transfer) GetStoreSessionsState()
+        private static (bool activated, char activeSide, System.Threading.Tasks.Task transfer) GetStoreSessionsState()
         {
             var type = typeof(StoreSessions);
             var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-            return ((bool)type.GetField("windowsOn", flags).GetValue(null),
+            return ((bool)type.GetField("activated", flags).GetValue(null),
                     (char)type.GetField("activeSide", flags).GetValue(null),
                     (System.Threading.Tasks.Task)type.GetField("transfer", flags).GetValue(null));
         }
 
-        private static void SetStoreSessionsState(bool windowsOn, char activeSide, System.Threading.Tasks.Task transfer)
+        private static void SetStoreSessionsState(bool activated, char activeSide, System.Threading.Tasks.Task transfer)
         {
             var type = typeof(StoreSessions);
             var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-            type.GetField("windowsOn", flags).SetValue(null, windowsOn);
+            type.GetField("activated", flags).SetValue(null, activated);
             type.GetField("activeSide", flags).SetValue(null, activeSide);
             type.GetField("transfer", flags).SetValue(null, transfer);
         }
 
-        private class MemoryCookieJar : Playnite.Atrio.ICookieJar
-        {
-            private readonly System.Collections.Generic.Dictionary<string, Playnite.Atrio.BridgeCookie> cookies =
-                new System.Collections.Generic.Dictionary<string, Playnite.Atrio.BridgeCookie>();
-
-            public System.Threading.Tasks.Task<System.Collections.Generic.List<Playnite.Atrio.BridgeCookie>> ReadAsync()
-            {
-                lock (cookies)
-                {
-                    return System.Threading.Tasks.Task.FromResult(
-                        new System.Collections.Generic.List<Playnite.Atrio.BridgeCookie>(cookies.Values));
-                }
-            }
-
-            public System.Threading.Tasks.Task WriteAsync(Playnite.Atrio.BridgeCookie cookie)
-            {
-                lock (cookies)
-                {
-                    cookies[cookie.Key] = cookie;
-                }
-
-                return System.Threading.Tasks.Task.CompletedTask;
-            }
-
-            public System.Threading.Tasks.Task DeleteAsync(Playnite.Atrio.BridgeCookie cookie)
-            {
-                lock (cookies)
-                {
-                    cookies.Remove(cookie.Key);
-                }
-
-                return System.Threading.Tasks.Task.CompletedTask;
-            }
-
-            public System.Threading.Tasks.Task SaveAsync() => System.Threading.Tasks.Task.CompletedTask;
-        }
-
         [Test]
-        public void SwitchOffAndCreateViewOnUiThreadDoesNotDeadlockTest()
+        public void SessionsInTheFileSurviveTheChangeTest()
         {
-            var savedCef = GetCefState();
-            var savedSessions = GetStoreSessionsState();
-            var savedInitAction = CefTools.InitializeActionForTest;
-            var savedDispatcher = CefTools.DispatcherForTest;
-            var savedCefJar = StoreSessions.CefJarOverride;
+            // Whoever updates from 1.22.0 keeps the sessions that already live in the file of Atrio:
+            // with the mark of "passed" there, preparing the keeping leaves the file untouched.
+            var savedState = GetStoreSessionsState();
             var savedFileJar = StoreSessions.FileJarOverride;
             var savedPassedPath = StoreSessions.PassedPathOverride;
-            var savedTransfer = StoreSessions.TransferOverride;
-            var savedAvailability = StoreSessions.WindowsAvailabilityOverride;
             var savedMirror = StoreSessions.MirrorOverride;
-            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-switchoff-" + Guid.NewGuid().ToString("N"));
+            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-sessions-file-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
-            using (var uiHost = new TestDispatcherHost())
+            try
             {
-                var dispatcher = uiHost.Dispatcher;
-                CefTools.DispatcherForTest = dispatcher;
-                try
+                var fileJar = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
+                fileJar.WriteAsync(new Playnite.Atrio.BridgeCookie
                 {
-                    // Prepare a real session cookie on the durable file side ('F') and an empty Chromium jar.
-                    var fileJar = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
-                    fileJar.WriteAsync(new Playnite.Atrio.BridgeCookie
-                    {
-                        Name = "test_session",
-                        Value = "alive",
-                        Domain = "store.example.test",
-                        Path = "/",
-                        HttpOnly = true,
-                        Secure = true
-                    }).GetAwaiter().GetResult();
-                    fileJar.SaveAsync().GetAwaiter().GetResult();
-                    var passedPath = Path.Combine(tempDir, "atrio-sesiones-pasadas.txt");
-                    File.WriteAllText(passedPath, "1\n");
+                    Name = "test_session",
+                    Value = "alive",
+                    Domain = "store.example.test",
+                    Path = "/",
+                    HttpOnly = true,
+                    Secure = true
+                }).GetAwaiter().GetResult();
+                fileJar.SaveAsync().GetAwaiter().GetResult();
+                var passedPath = Path.Combine(tempDir, "atrio-sesiones-pasadas.txt");
+                File.WriteAllText(passedPath, "1\n");
 
-                    var cefJar = new MemoryCookieJar();
-                    StoreSessions.FileJarOverride = fileJar;
-                    StoreSessions.CefJarOverride = cefJar;
-                    StoreSessions.PassedPathOverride = passedPath;
-                    StoreSessions.MirrorOverride = new Playnite.Atrio.SessionMirror(cefJar, Path.Combine(tempDir, "atrio-sesiones.txt"));
-                    StoreSessions.TransferOverride = _ => { };
-                    StoreSessions.WindowsAvailabilityOverride = () => true;
+                StoreSessions.FileJarOverride = fileJar;
+                StoreSessions.PassedPathOverride = passedPath;
+                StoreSessions.MirrorOverride = new Playnite.Atrio.SessionMirror(fileJar, Path.Combine(tempDir, "atrio-sesiones.txt"));
+                SetStoreSessionsState(false, 'F', System.Threading.Tasks.Task.CompletedTask);
 
-                    // Simulate Chromium not initialized yet: EnsureInitialized must run on the UI thread before
-                    // queueing the transfer, never from inside the background transfer task while Wait() blocks UI.
-                    SetCefState(false, false);
-                    var initOnUiThread = false;
-                    CefTools.InitializeActionForTest = _ =>
-                    {
-                        initOnUiThread = dispatcher.CheckAccess();
-                        SetCefState(true, true);
-                    };
-
-                    var testSettings = new PlayniteSettings { StoreWebViewsUseWindowsBrowser = true };
-                    var sessionCookiesAtViewCreation = 0;
-                    var sessionValueAtViewCreation = string.Empty;
-                    var testFactory = new WebViewFactory(testSettings)
-                    {
-                        WindowsAvailability = () => true,
-                        WindowsCreator = (_, __) => { createdBy = "windows"; return null; },
-                        CefCreator = (_, __) =>
-                        {
-                            createdBy = "cef";
-                            var current = cefJar.ReadAsync().GetAwaiter().GetResult();
-                            sessionCookiesAtViewCreation = current.Count;
-                            var found = current.Find(c => c.Name == "test_session" && c.Domain == "store.example.test");
-                            sessionValueAtViewCreation = found?.Value;
-                            return null;
-                        }
-                    };
-
-                    SetStoreSessionsState(true, 'F', System.Threading.Tasks.Task.CompletedTask);
-                    StoreSessions.Watch(testSettings);
-
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    uiHost.InvokeWithTimeout(() =>
-                    {
-                        testSettings.StoreWebViewsUseWindowsBrowser = false;
-                        testFactory.CreateOffscreenView();
-                    }, TimeSpan.FromSeconds(10));
-                    watch.Stop();
-
-                    Assert.Less(watch.Elapsed.TotalSeconds, 5.0,
-                        "Switching off the Windows browser and creating a view on the same UI turn must not deadlock.");
-                    Assert.IsTrue(initOnUiThread, "Chromium must be initialized on the UI thread before the transfer runs.");
-                    Assert.IsTrue(CefTools.IsInitialized, "Chromium should be initialized after switching off the Windows browser.");
-                    Assert.AreEqual("cef", createdBy);
-                    Assert.IsFalse(StoreSessions.IsFileMode, "The active session side must switch back to Chromium ('C').");
-                    Assert.AreEqual(1, sessionCookiesAtViewCreation, "The store view must open with the session already replayed into Chromium.");
-                    Assert.AreEqual("alive", sessionValueAtViewCreation, "The session cookie value must be preserved when switching back to Chromium.");
-                }
-                finally
-                {
-                    SetCefState(savedCef.init, savedCef.attempted);
-                    CefTools.InitializeActionForTest = savedInitAction;
-                    CefTools.DispatcherForTest = savedDispatcher;
-                    StoreSessions.CefJarOverride = savedCefJar;
-                    StoreSessions.FileJarOverride = savedFileJar;
-                    StoreSessions.PassedPathOverride = savedPassedPath;
-                    StoreSessions.TransferOverride = savedTransfer;
-                    StoreSessions.WindowsAvailabilityOverride = savedAvailability;
-                    StoreSessions.MirrorOverride = savedMirror;
-                    SetStoreSessionsState(savedSessions.windowsOn, savedSessions.activeSide, savedSessions.transfer);
-                    try { Directory.Delete(tempDir, true); } catch { }
-                }
+                Assert.IsTrue(StoreSessions.EnsureFileMode());
+                Assert.IsTrue(StoreSessions.IsFileMode);
+                var kept = fileJar.ReadAsync().GetAwaiter().GetResult();
+                Assert.AreEqual(1, kept.Count);
+                Assert.AreEqual("alive", kept[0].Value);
+            }
+            finally
+            {
+                StoreSessions.FileJarOverride = savedFileJar;
+                StoreSessions.PassedPathOverride = savedPassedPath;
+                StoreSessions.MirrorOverride = savedMirror;
+                SetStoreSessionsState(savedState.activated, savedState.activeSide, savedState.transfer);
+                try { Directory.Delete(tempDir, true); } catch { }
             }
         }
 
         [Test]
-        public void FailedChromiumWithPendingPassingDoesNotHangTest()
+        public void SessionsStartEmptyInTheFileWithoutMarkTest()
         {
-            var savedCef = GetCefState();
-            var savedSessions = GetStoreSessionsState();
-            var savedDispatcher = CefTools.DispatcherForTest;
-            var savedPassedPath = StoreSessions.PassedPathOverride;
+            // With neither mark nor file, the keeping starts in the file (empty) instead of waiting for a
+            // browser that no longer exists: the mark is written and nothing hangs.
+            var savedState = GetStoreSessionsState();
             var savedFileJar = StoreSessions.FileJarOverride;
-            var savedTransfer = StoreSessions.TransferOverride;
-            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-pending-" + Guid.NewGuid().ToString("N"));
+            var savedPassedPath = StoreSessions.PassedPathOverride;
+            var savedMirror = StoreSessions.MirrorOverride;
+            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-sessions-empty-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
-            using (var uiHost = new TestDispatcherHost())
+            try
             {
-                CefTools.DispatcherForTest = uiHost.Dispatcher;
-                try
-                {
-                    // Simulate Chromium startup failure with session passing still pending (no passed mark,
-                    // windowsOn = true, activeSide = 'C').
-                    SetCefState(false, true);
-                    StoreSessions.PassedPathOverride = Path.Combine(tempDir, "atrio-sesiones-pasadas.txt");
-                    StoreSessions.FileJarOverride = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
-                    StoreSessions.TransferOverride = _ => { };
-                    SetStoreSessionsState(true, 'C', System.Threading.Tasks.Task.CompletedTask);
+                var fileJar = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
+                var passedPath = Path.Combine(tempDir, "atrio-sesiones-pasadas.txt");
 
-                    var testSettings = new PlayniteSettings { StoreWebViewsUseWindowsBrowser = true };
-                    var testFactory = new WebViewFactory(testSettings)
-                    {
-                        WindowsAvailability = () => true,
-                        WindowsCreator = (_, __) => { createdBy = "windows"; return null; },
-                        CefCreator = (_, __) => { createdBy = "cef"; return null; }
-                    };
+                StoreSessions.FileJarOverride = fileJar;
+                StoreSessions.PassedPathOverride = passedPath;
+                StoreSessions.MirrorOverride = new Playnite.Atrio.SessionMirror(fileJar, Path.Combine(tempDir, "atrio-sesiones.txt"));
+                SetStoreSessionsState(false, 'F', System.Threading.Tasks.Task.CompletedTask);
 
-                    StoreSessions.Watch(testSettings);
-
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    bool bgFileMode = true;
-                    bool bgCompleted = false;
-                    uiHost.InvokeWithTimeout(() =>
-                    {
-                        // Start a background EnsureFileMode() that takes gate while the UI thread is busy,
-                        // then wait on StoreSessions.Wait() via CreateOffscreenView() on the UI thread.
-                        // With the old code, EnsureFileMode() held gate while calling EnsureInitialized() ->
-                        // dispatcher.Invoke(), deadlocking forever with Wait() waiting for gate.
-                        var bgTask = System.Threading.Tasks.Task.Run(() => StoreSessions.EnsureFileMode());
-                        System.Threading.Thread.Sleep(50);
-                        testFactory.CreateOffscreenView();
-                        bgCompleted = bgTask.Wait(TimeSpan.FromSeconds(5));
-                        if (bgCompleted)
-                        {
-                            bgFileMode = bgTask.Result;
-                        }
-                    }, TimeSpan.FromSeconds(10));
-                    watch.Stop();
-
-                    Assert.IsTrue(bgCompleted, "Background EnsureFileMode must not deadlock waiting on the UI thread.");
-                    Assert.IsFalse(bgFileMode, "EnsureFileMode must return false without hanging when Chromium is not running.");
-                    Assert.Less(watch.Elapsed.TotalSeconds, 5.0,
-                        "Opening a view after Chromium failed with passing pending must not hang.");
-                    Assert.AreEqual("windows", createdBy);
-                }
-                finally
-                {
-                    SetCefState(savedCef.init, savedCef.attempted);
-                    CefTools.DispatcherForTest = savedDispatcher;
-                    StoreSessions.PassedPathOverride = savedPassedPath;
-                    StoreSessions.FileJarOverride = savedFileJar;
-                    StoreSessions.TransferOverride = savedTransfer;
-                    SetStoreSessionsState(savedSessions.windowsOn, savedSessions.activeSide, savedSessions.transfer);
-                    try { Directory.Delete(tempDir, true); } catch { }
-                }
+                Assert.IsTrue(StoreSessions.EnsureFileMode());
+                Assert.IsTrue(StoreSessions.IsFileMode);
+                Assert.IsTrue(File.Exists(passedPath));
+                Assert.IsEmpty(fileJar.ReadAsync().GetAwaiter().GetResult());
+            }
+            finally
+            {
+                StoreSessions.FileJarOverride = savedFileJar;
+                StoreSessions.PassedPathOverride = savedPassedPath;
+                StoreSessions.MirrorOverride = savedMirror;
+                SetStoreSessionsState(savedState.activated, savedState.activeSide, savedState.transfer);
+                try { Directory.Delete(tempDir, true); } catch { }
             }
         }
 

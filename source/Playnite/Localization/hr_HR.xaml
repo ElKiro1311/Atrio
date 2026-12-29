@@ -584,7 +584,6 @@ Upravo je(ih) koristi {1} igra(e) i {2} emulator(a).</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Ne može da se otvori link, URL nije u validnom formatu.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Neuspjelo pokretanje aplikacije</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve"></sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError"></sys:String>
     <sys:String x:Key="LOCMenuActionExecError"></sys:String>
     <!--GameEdit-->

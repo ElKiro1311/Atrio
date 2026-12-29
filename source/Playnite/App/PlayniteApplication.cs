@@ -461,10 +461,8 @@ namespace Playnite
         private void Application_SessionEnding(object sender, SessionEndingCancelEventArgs e)
         {
             logger.Info("Shutting down application because of session ending.");
-            // Don't dispose CefSharp here because of bug in CefSharp during system shutdown
-            // https://github.com/JosefNemec/Playnite/issues/866
             AppSettings?.SaveSettings();
-            ReleaseResources(false);
+            ReleaseResources();
             CurrentNative.Shutdown(0);
         }
 
@@ -601,11 +599,11 @@ namespace Playnite
                     exception.HResult == unchecked((int)0x80263001) ||
                     // There are various (mostly UnauthorizedAccessException) exceptions when something prevents WPF writing into its temp dir
                     exception.Message.Contains(@"Local\Temp\WPF") ||
-                    // This is different CefSharp load error tied specifically to FileNotFoundException exception
+                    // Missing .NET assemblies, tied specifically to FileNotFoundException. An add-on that
+                    // asks for a library Atrio no longer carries fails on its own when it is loaded; it must
+                    // not take the whole program down from here.
                     (exception is FileNotFoundException or FileLoadException &&
-                        (exception.Message.Contains("CefSharp") || exception.Message.Contains("BrowserSubprocessPath") ||
-                         // This is to handle missing .NET assemblies
-                         exception.Message.Contains("PublicKeyToken"))))
+                        exception.Message.Contains("PublicKeyToken")))
                 {
                     Dialogs.ShowErrorMessage("System issue or corrupted Atrio install detected.");
                     Process.GetCurrentProcess().Kill();
@@ -1155,7 +1153,7 @@ namespace Playnite
                 }
                 catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
                 {
-                    logger.Error(exc, "Failed to clear CEF cache.");
+                    logger.Error(exc, "Failed to clear the cache of the old browser.");
                 }
 
                 // The stores in the browser of Windows live in their own folder: clearing the web cache must
@@ -1184,23 +1182,19 @@ namespace Playnite
                 }
             }
 
-            CefTools.Prepare(AppSettings.TraceLogEnabled);
-            var storesUseWindows = AppSettings.StoreWebViewsUseWindowsBrowser && WebView.WebViewFactory.IsWindowsBrowserAvailable();
-            if (!storesUseWindows || !WebView.StoreSessions.HasPassed)
+            // The browser that Windows brings (WebView2) is the only browser left. If it is not on this
+            // computer, Atrio keeps running anyway: it says so clearly and how to install it, and the
+            // store views come up with that same message instead of closing the program.
+            if (!WebView.WebViewFactory.IsWindowsBrowserAvailable())
             {
-                CefTools.EnsureInitialized();
-                if (!CefTools.IsInitialized)
+                logger.Error(WebView.WebViewUnavailable.MissingMessage);
+                try
                 {
-                    if (!storesUseWindows)
-                    {
-                        Dialogs.ShowErrorMessage(
-                            ResourceProvider.GetString("LOCCefSharpInitError"),
-                            ResourceProvider.GetString("LOCStartupError"));
-                        Quit();
-                        return false;
-                    }
-
-                    logger.Warn("Chromium could not be initialized on startup, but the stores use the Windows browser.");
+                    Dialogs.ShowErrorMessage(WebView.WebViewUnavailable.MissingMessage);
+                }
+                catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(exc, "The missing WebView2 warning could not be shown.");
                 }
             }
 
@@ -1391,7 +1385,7 @@ namespace Playnite
 
         public abstract void Restart(CmdLineOptions options, bool saveSettings = true);
 
-        public virtual void ReleaseResources(bool releaseCefSharp = true)
+        public virtual void ReleaseResources()
         {
             if (ResourcesReleased)
             {
@@ -1463,18 +1457,6 @@ namespace Playnite
             }, new GlobalProgressOptions("LOCClosingPlaynite"));
 
             WebView.StoreSessions.Flush();
-
-            // This must run on main thread
-            if (releaseCefSharp)
-            {
-                CurrentNative.Dispatcher.Invoke(() =>
-                {
-                    if (CefTools.IsInitialized)
-                    {
-                        CefTools.Shutdown();
-                    }
-                });
-            }
 
             Database?.Dispose();
             ResourcesReleased = true;

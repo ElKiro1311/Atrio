@@ -598,9 +598,6 @@ Vennligst legg ved følgende ID til krasjrapporten din:</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Kan ikke åpne linken. URL har ikke et gyldig format.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Kunne ikke starte applikasjonen.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Kan ikke initialisere web-visningskomponenten. Playnite kan ikke fortsette oppstartsprosessen.
-
-Mer informasjon er tilgjengelig på https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Kan ikke importere emulatorer på grunn av manglende eller ødelagt definisjonsfil.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Kunne ikke utføre menyhandling.</sys:String>
     <!--GameEdit-->

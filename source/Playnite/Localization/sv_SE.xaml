@@ -604,9 +604,6 @@ Var vänlig bifoga följande ID i din felanmälan: </sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Kan inte öppna länk, URL är inte i giltigt format.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Kunde inte starta programmet.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Det gick inte att initiera webbvykomponent. Playnite kan inte fortsätta med startprocessen.
-
-Mer information på https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Kan inte importera emulatorer på grund av borttappade eller korrupta definitionsfiler.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Kunde inte köra menyåtgärd.</sys:String>
     <!--GameEdit-->

@@ -363,8 +363,7 @@ def main(argv=None):
     # bench commands and point it at the local address. The libraries of lib\\ come along, or the bench programs
     # (which probe lib\\) would not start on the old layout at all.
     for name in ('Atrio.exe', 'Atrio.Fullscreen.exe', 'Playnite.dll',
-                 'Atrio.exe.config', 'Atrio.Fullscreen.exe.config',
-                 'Atrio.Browser.exe', 'Atrio.Browser.exe.config'):
+                 'Atrio.exe.config', 'Atrio.Fullscreen.exe.config'):
         shutil.copy2(os.path.join(NEW, name), os.path.join(APP, name))
     if os.path.isdir(os.path.join(APP, 'lib')):
         shutil.rmtree(os.path.join(APP, 'lib'))

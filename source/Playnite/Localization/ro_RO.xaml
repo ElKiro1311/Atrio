@@ -598,9 +598,6 @@ Vă rugăm să atașați următorul ID la raportul dumneavoastră:</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Link-ul nu a putut fi deschis, URL-ul nu are un format valid.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Aplicația nu s-a putut lansa.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Inițializarea componentei vizuale web a eșuat. Playnite nu poate continua cu procesul de lansare.
-
-Mai multe informații la https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Nu se pot importa emulatoare datorită unui fișier definiție lipsă sau corupt.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Executarea acțiunii din meniu a eșuat.</sys:String>
     <!--GameEdit-->

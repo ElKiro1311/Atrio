@@ -599,9 +599,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">無法開啟連結，網址格式不符。</sys:String>
     <sys:String x:Key="LOCAppStartupError">無法開啟應用程式</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">初始化網頁檢視內容失敗。Playnite無法繼續啟動程序。
-
-更多資訊請參考  https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">無法匯入模擬器，因為定義檔已損壞或丟失。</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">無法執行選單動作</sys:String>
     <!--GameEdit-->

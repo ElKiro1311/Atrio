@@ -597,9 +597,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Δεν είναι δυνατή η σύνδεση, η διεύθυνση URL δεν είναι σε έγκυρη μορφή.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Το άνοιγμα της εφαρμογής απέτυχε</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Αποτυχία αρχικοποίησης εφαρμογής προβολής ιστοσελίδας. Το Playnite δεν μπορεί να συνεχίσει με τη διαδικασία εκκίνησης.
-
-Περισσότερες πληροφορίες στο https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Δεν είναι δυνατή η εισαγωγή εξομοιωτών λόγω του αρχείου ορισμού που λείπει ή είναι κατεστραμμένο.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Αποτυχία εκτέλεσης ενέργειας μενού.</sys:String>
     <!--GameEdit-->

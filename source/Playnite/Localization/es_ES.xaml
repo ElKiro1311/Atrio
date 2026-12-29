@@ -604,9 +604,6 @@ Adjunte el siguiente ID a su informe de problemas:</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">No se puede abrir el enlace, la URL no está en formato válido.</sys:String>
     <sys:String x:Key="LOCAppStartupError">No se pudo iniciar la aplicación.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Error al inicializar el componente de vista web. Playnite no puede continuar con el proceso de inicio.
-
-Más información en https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">No se pueden importar emuladores porque falta o está dañado un archivo de definición.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">No se pudo ejecutar la acción del menú.</sys:String>
     <!--GameEdit-->
@@ -1415,6 +1412,7 @@ Abre un nuevo problema en la página de GitHub de Playnite con una solicitud par
     <sys:String x:Key="LOCAtrioStoreWindowsBrowserUnavailable">El navegador de Windows (WebView2) no está en este ordenador, así que las tiendas siguen con el otro navegador.</sys:String>
     <sys:String x:Key="LOCAtrioStoreWindowsBrowserDownload">Descargar desde Microsoft</sys:String>
     <sys:String x:Key="LOCAtrioBrowserUnavailable">Para esto hace falta el navegador de Windows (WebView2), de Microsoft, y no está en este ordenador.</sys:String>
+    <sys:String x:Key="LOCAtrioWebViewMissing">El navegador de Windows (WebView2) no está disponible en este ordenador, así que esta página no puede abrirse. Atrio seguirá funcionando. Para arreglarlo, instala el Runtime de WebView2 desde https://developer.microsoft.com/microsoft-edge/webview2/ (el Evergreen Bootstrapper) y reinicia Atrio.</sys:String>
     <sys:String x:Key="LOCAtrioBrowserCrashed">El navegador de Windows (WebView2) se ha vuelto a cerrar solo. Para usarlo, cierra Atrio y ábrelo de nuevo.</sys:String>
     <sys:String x:Key="LOCAtrioBrowserBack">Atrás</sys:String>
     <sys:String x:Key="LOCAtrioBrowserForward">Adelante</sys:String>

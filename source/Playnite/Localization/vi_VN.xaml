@@ -606,9 +606,6 @@ Vui lòng đính kèm ID sau vào báo cáo sự cố của bạn:</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Không thể mở liên kết, URL không có định dạng hợp lệ.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Không thể khởi động ứng dụng</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Thất bại khi khởi tạo màn hình web. Playnite không thể tiếp tục khởi động.
-
-Thông tin thêm tại https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Không thể nhập trình mô phỏng do tệp định nghĩa bị thiếu hoặc bị hỏng.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Không thực hiện được trình đơn hành động.</sys:String>
     <!--GameEdit-->

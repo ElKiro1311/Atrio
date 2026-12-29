@@ -610,9 +610,6 @@ Voeg de volgende ID toe aan het probleemrapport:
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Kan link niet openen, URL is ongeldig.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Het starten van de applicatie is mislukt.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Kan de webweergave component niet initialiseren. Playnite kan niet doorgaan met het opstart-proces.
-
-Meer informatie op https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Kan emulators niet importeren vanwege ontbrekend of beschadigd definitiebestand.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Kan menuactie niet uitvoeren.</sys:String>
     <!--GameEdit-->

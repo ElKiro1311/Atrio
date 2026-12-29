@@ -123,12 +123,12 @@ namespace Playnite.DesktopApp
             MainModel.WindowState = WindowState.Minimized;
         }
 
-        public override void ReleaseResources(bool releaseCefSharp = true)
+        public override void ReleaseResources()
         {
             if (ResourcesReleased)
                 return;
 
-            base.ReleaseResources(releaseCefSharp);
+            base.ReleaseResources();
             trayIcon?.Dispose();
             MainModel?.UnregisterSystemSearchHotkey();
             exitSDLEventLoop = true;

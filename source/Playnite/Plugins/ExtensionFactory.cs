@@ -685,6 +685,15 @@ namespace Playnite.Plugins
         private bool VerifyAssemblyReferences(Assembly asm, ExtensionManifest manifest)
         {
             var references = asm.GetReferencedAssemblies();
+            // An add-on that uses the old Chromium browser (CefSharp) directly cannot work any more: Atrio
+            // no longer carries those libraries. It fails on its own here, with its name in the log, and
+            // the rest of the add-ons and the program go on.
+            if (references.Any(a => a.Name != null && a.Name.StartsWith("CefSharp", StringComparison.OrdinalIgnoreCase)))
+            {
+                logger.Error($"Unsupported browser library (CefSharp) is referenced by {manifest.Name} plugin; that add-on will not load.");
+                return false;
+            }
+
             if (references.Any(a => a.Name == "Playnite" || a.Name == "Playnite.Common") &&
                 !BuiltinExtensions.BuiltinExtensionIds.Contains(manifest.Id))
             {

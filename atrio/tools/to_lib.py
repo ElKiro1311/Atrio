@@ -6,8 +6,8 @@ of the package, so atrio-archivos.txt says where everything ended up.
   to_lib.py --list <folder>   only says what it would move
 
 What stays in the root: the programs and their .config, Playnite.dll and Playnite.SDK.dll (add-ons and themes look
-for them there), everything of CefSharp (the browser subprocess expects it next to libcef.dll) and the native
-libraries, which .NET probing does not reach and which the root still serves through the usual Windows search.
+for them there) and the native libraries, which .NET probing does not reach and which the root still serves
+through the usual Windows search.
 """
 import os
 import shutil
@@ -15,14 +15,14 @@ import sys
 
 import assemblies
 
-# The .NET libraries that stay in the root, lower case. CefSharp is matched by prefix below.
+# The .NET libraries that stay in the root, lower case.
 STAYS = {'playnite.dll', 'playnite.sdk.dll'}
 
 
 def belongs_in_lib(name):
     """Whether a file named name, alone in the root of the folder, is a .NET library that goes to lib\\."""
     low = name.lower()
-    return low.endswith('.dll') and low not in STAYS and not low.startswith('cefsharp.')
+    return low.endswith('.dll') and low not in STAYS
 
 
 def plan(folder):

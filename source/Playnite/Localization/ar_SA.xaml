@@ -628,9 +628,6 @@
     <sys:String x:Key="LOCURLFormatError">لا يمكن فتح الرابط، عنوان URL غير متناسق بشكل صحيح.</sys:String>
     <sys:String x:Key="LOCAppStartupError">فشل بدء التطبيق.
 </sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">فشل في تهيئة عنصر عرض الويب. Playnite لا يمكنه الاستمرار في عملية بدء التشغيل.
-
-مزيد من المعلومات على https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">لا يمكن استيراد برامج محاكاة بسبب ملف تعريف مفقود أو تالف.
 </sys:String>
     <sys:String x:Key="LOCMenuActionExecError">فشل تنفيذ إجراء القائمة.

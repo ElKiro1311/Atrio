@@ -605,9 +605,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Не може да се отвори връзка, URL адресът не е във валиден формат.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Неуспешно стартиране на приложението.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Неуспешно инициализиране на компонента за уеб изглед. Playnite не може да продължи с процеса на стартиране.
-
-Повече информация на https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Не могат да се импортират емулатори поради липсващ или повреден дефиниционен файл.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Неуспешно изпълнение на действие от менюто.</sys:String>
     <!--GameEdit-->

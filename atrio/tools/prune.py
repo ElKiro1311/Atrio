@@ -244,7 +244,7 @@ def _program(folder):
     """(path, rule) of what goes from everything outside Extensions."""
     locales = os.path.join(folder, 'locales')
     if os.path.isdir(locales):
-        # CefTools.ConfigureCef sets no Locale, so Chromium always speaks en-US, whatever the language of Windows.
+        # A Chromium locales folder should not be there at all any more; if one comes back, only its en-US stays out of this rule.
         for name in os.listdir(locales):
             if name.endswith('.pak') and not name.startswith('en-US'):
                 yield os.path.join(locales, name), 'Chromium languages'

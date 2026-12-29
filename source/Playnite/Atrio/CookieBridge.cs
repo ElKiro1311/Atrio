@@ -1,4 +1,3 @@
-﻿using CefSharp;
 using Microsoft.Web.WebView2.Core;
 using Playnite.SDK;
 using Playnite.WebView;
@@ -13,9 +12,8 @@ namespace Playnite.Atrio
 {
     /// <summary>
     /// The sessions of the browser of Edge and of the other one, which the friends of Steam, the installs without
-    /// the store and the add-ons read. The other side is the browser of Atrio, or, while the Windows browser serves
-    /// the stores, the encrypted file where Atrio now keeps those sessions: a sign in here reaches the stores
-    /// either way. Each side gets what changed on the other since the last time: new cookies, changed ones and the
+    /// the store and the add-ons read. The other side is the encrypted file where Atrio keeps those sessions:
+    /// a sign in here reaches the stores either way. Each side gets what changed on the other since the last time: new cookies, changed ones and the
     /// ones that went away, so signing out also counts. Each side is compared with its own picture, kept on disk as
     /// fingerprints, so a restart doesn't make an old session of one side overwrite a newer one of the other, and a
     /// cookie one engine refuses is never taken as gone.
@@ -23,10 +21,8 @@ namespace Playnite.Atrio
     public class CookieBridge
     {
         private static readonly ILogger logger = LogManager.GetLogger();
-        private static readonly CefCookieJar cefJar = new CefCookieJar();
         private readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         private readonly string picturePath;
-        private readonly Func<bool> useFileMode;
         private Dictionary<string, string> lastCef;
         private Dictionary<string, string> lastEdge;
         private bool firstFromEdge = true;
@@ -42,66 +38,36 @@ namespace Playnite.Atrio
 
         public CookieBridge(string picturePath, Func<bool> useFileMode)
         {
+            // The file of Atrio is the only keeper of these sessions now; the switch the second
+            // argument used to follow is gone, and the argument is kept so callers do not change.
             this.picturePath = picturePath;
-            this.useFileMode = useFileMode;
         }
 
-        /// <summary>
-        /// Whether the durable side is the file of Atrio. The Browser tab never writes into the file before
-        /// the sessions have been passed to it: with the setting on but the file not yet the guardian, the
-        /// passing is tried first, off the window thread. If Chromium doesn't answer, this time goes on with
-        /// Chromium, as today.
-        /// </summary>
+        /// <summary>The durable side is always the file of Atrio, which the store sessions live in too.</summary>
         private async Task<bool> FileModeAsync()
         {
-            if (useFileMode == null || !useFileMode())
+            if (!StoreSessions.IsFileMode)
             {
-                return false;
+                await Task.Run(() => StoreSessions.EnsureFileMode());
             }
 
-            if (StoreSessions.IsFileMode)
-            {
-                return true;
-            }
-
-            await Task.Run(() => StoreSessions.EnsureFileMode());
             return StoreSessions.IsFileMode;
         }
 
-        private ICookieJar DurableJar(bool fileMode) => fileMode ? (ICookieJar)FileJar : cefJar;
-
-        private Task<List<BridgeCookie>> ReadDurableAsync(bool fileMode) => DurableJar(fileMode).ReadAsync();
+        private Task<List<BridgeCookie>> ReadDurableAsync(bool fileMode) => FileJar.ReadAsync();
 
         private async Task<bool> WriteDurableAsync(BridgeCookie cookie, bool fileMode)
         {
-            if (fileMode)
-            {
-                await FileJar.WriteAsync(cookie);
-                return true;
-            }
-
-            return await CefCookieJar.SetAsync(Cef.GetGlobalCookieManager(), cookie);
+            await FileJar.WriteAsync(cookie);
+            return true;
         }
 
         private async Task DeleteDurableAsync(BridgeCookie gone, bool fileMode)
         {
-            if (fileMode)
-            {
-                await FileJar.DeleteAsync(gone);
-                return;
-            }
-
-            // Only that cookie: an expired copy with its domain and path replaces it. Deleting by name would also
-            // take the ones of the same name in the host, the domain or other paths. HttpOnly, because only a cookie
-            // with it can replace one that has it.
-            gone.Value = string.Empty;
-            gone.HttpOnly = true;
-            gone.Expires = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            await Cef.GetGlobalCookieManager().SetCookieAsync(CookieSync.GetUrl(gone), CefCookieJar.ToCef(gone));
+            await FileJar.DeleteAsync(gone);
         }
 
-        private Task SaveDurableAsync(bool fileMode) =>
-            fileMode ? FileJar.SaveAsync() : cefJar.SaveAsync();
+        private Task SaveDurableAsync(bool fileMode) => FileJar.SaveAsync();
 
         /// <summary>Both ways: first what changed in Edge, which is where the person signs in, then the rest.</summary>
         public async Task SyncAsync(CoreWebView2CookieManager edge)
@@ -264,10 +230,6 @@ namespace Playnite.Atrio
             try
             {
                 var fileMode = await FileModeAsync();
-                if (!fileMode && !Cef.IsInitialized.GetValueOrDefault())
-                {
-                    return;
-                }
 
                 LoadPictures();
                 if (!remembered)
@@ -417,6 +379,7 @@ namespace Playnite.Atrio
             }
         }
 
-        internal static Task<List<BridgeCookie>> ReadCefAsync() => CefCookieJar.ReadAllAsync();
+        // The name stays for the test bench that reads the durable sessions through here.
+        internal static Task<List<BridgeCookie>> ReadCefAsync() => FileJar.ReadAsync();
     }
 }

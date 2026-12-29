@@ -609,9 +609,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Не удалось перейти по ссылке, проверьте правильность URL.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Не удалось запустить приложение.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Не удалось инициализировать компонент WebView. Playnite не может продолжить процесс запуска.
-
-Подробнее на сайте https://playnite.link/cefstartup.</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Не получается импортировать эмуляторы из-за отсутствующего или поврежденного файла со скриптами.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Не удалсь выполнить действие меню.</sys:String>
     <!--GameEdit-->

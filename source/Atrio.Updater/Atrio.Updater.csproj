@@ -7,7 +7,7 @@
     <AssemblyTitle>Atrio</AssemblyTitle>
     <TargetFramework>net462</TargetFramework>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\Playnite.BrowserProcess\app.ico</ApplicationIcon>
+    <ApplicationIcon>..\Playnite.DesktopApp\Themes\Desktop\Default\Images\applogo.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x86</RuntimeIdentifier>
     <Platforms>x86</Platforms>
     <BaseOutputPath>bin</BaseOutputPath>

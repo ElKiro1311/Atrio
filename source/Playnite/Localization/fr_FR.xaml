@@ -599,9 +599,6 @@ Si désactivé, les jeux correspondant à au moins un élément de filtres seron
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Impossible d'ouvrir le lien, l'URL n'est pas au format valide.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Impossible d'ouvrir l'application.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Échec de l'initialisation du composant de vue web. Playnite ne peut pas continuer le processus de démarrage.
-
-Plus d'informations sur https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Impossible d'importer des émulateurs, le fichier de définition d'émulateur n'existe pas.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Échec de l'exécution de l'action.</sys:String>
     <!--GameEdit-->

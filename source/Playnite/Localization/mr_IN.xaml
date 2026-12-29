@@ -573,7 +573,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">लिंक उघडता आली नाही, यू.आर.एल. वैध स्वरूपात नाही.</sys:String>
     <sys:String x:Key="LOCAppStartupError">अ‍ॅप्लिकेशन सुरू करण्यात अपयशी.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve"></sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError"></sys:String>
     <sys:String x:Key="LOCMenuActionExecError"></sys:String>
     <!--GameEdit-->

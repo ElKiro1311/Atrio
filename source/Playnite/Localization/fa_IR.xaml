@@ -604,9 +604,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">نمی‌توان پیوند را گشود، URL در چارچوبی معتبر نیست.</sys:String>
     <sys:String x:Key="LOCAppStartupError">ناکامی در راه‌اندازی برنامه.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">ناکامی در راه‌اندازی مولفه‌ی نمای وب. Playnite نمی‌تواند فرآیند راه‌اندازی را ادامه دهد.
-
-اطلاعات بیشتر در https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">به دلیل گمشدگی یا خرابی پرونده‌ی تعریفی، نمی‌توان شبیه‌سازها را درون‌برد کرد.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">ناکامی در اجرای کنش فهرست.</sys:String>
     <!--GameEdit-->

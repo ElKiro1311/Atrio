@@ -595,9 +595,6 @@ Harap lampirkan ID berikut ke laporan masalah Anda:</sys:String>
     <sys:String x:Key="LOCSkinApplyError" xml:space="preserve">Gagal menerapkan tema &quot;{0}&quot;, profil warna &quot;{1}&quot;</sys:String>
     <sys:String x:Key="LOCURLFormatError">Tidak bisa membuka link, URL format tidak valid.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Gagal dalam menjalankan aplikasi.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Gagal menginisialisasi komponen tampilan web. Playnite tidak dapat melanjutkan proses startup.
-
-Informasi lebih lanjut klik di https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Tidak dapat mengimpor emulator karena file definisi hilang atau rusak.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Gagal mengeksekusi aksi menu.</sys:String>
     <!--GameEdit-->

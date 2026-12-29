@@ -16,6 +16,8 @@ namespace Atrio.Updater
     public static class Program
     {
         private const int CloseTimeout = 60000;
+        // "Atrio.Browser" stays so an update coming from a version that still had the old Chromium
+        // browser waits for its process to close before replacing its files; no new version starts it.
         private static readonly string[] programs = { "Atrio", "Atrio.Fullscreen", "Atrio.Browser" };
 
         [STAThread]

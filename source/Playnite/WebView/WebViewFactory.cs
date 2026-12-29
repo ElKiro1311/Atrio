@@ -1,13 +1,9 @@
-﻿using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Core;
 using Playnite.SDK;
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Threading.Tasks;
-using Playnite.Windows;
 using System.Windows.Media;
+using Playnite.Windows;
 
 namespace Playnite.WebView
 {
@@ -15,45 +11,26 @@ namespace Playnite.WebView
     {
         private static readonly ILogger logger = LogManager.GetLogger();
 
-        private PlayniteSettings appSettings;
         private WindowsBrowserEnvironment windowsEnvironment;
 
         public WebViewFactory(PlayniteSettings settings)
         {
-            appSettings = settings;
             WindowsCreator = (viewSettings, offscreen) => new WindowsWebView(WindowsEnvironment(), viewSettings, offscreen);
-            CefCreator = (viewSettings, offscreen) =>
-            {
-                CefTools.EnsureInitialized();
-                return offscreen
-                    ? (IWebView)new OffscreenWebView(viewSettings)
-                    : new WebView(viewSettings, appSettings.UseCompositionWebViewRenderer);
-            };
         }
 
-        /// <summary>How a store view is made when the browser of Windows serves the stores. Replaced in tests.</summary>
+        /// <summary>How a store view is made with the browser that Windows brings. Replaced in tests.</summary>
         internal Func<WebViewSettings, bool, IWebView> WindowsCreator { get; set; }
-
-        /// <summary>How a store view is made otherwise (the same as always). Replaced in tests.</summary>
-        internal Func<WebViewSettings, bool, IWebView> CefCreator { get; set; }
 
         /// <summary>Whether the browser of Windows is there. Replaced in tests; null means the real check.</summary>
         internal Func<bool> WindowsAvailability { get; set; }
 
-        /// <summary>
-        /// Whether this attempt at a store view goes to the browser that Windows brings: only when it is turned on
-        /// in the settings and that browser is there. With the switch off not even the check is made, so nothing
-        /// changes and nothing is created; and if the browser goes away, the stores go back to Chromium by
-        /// themselves on the next view.
-        /// </summary>
-        internal bool UseWindowsBrowser =>
-            appSettings.StoreWebViewsUseWindowsBrowser && IsAvailable();
+        /// <summary>Whether this attempt at a store view goes to the browser that Windows brings. There is no other.</summary>
+        internal bool UseWindowsBrowser => IsAvailable();
 
         /// <summary>Whether the browser that Windows brings (WebView2) is on this computer.</summary>
         public static bool IsWindowsBrowserAvailable() => CheckWindowsBrowserAvailable();
 
-        // The only part that names the browser of Windows: kept apart and never inlined, so that with the switch
-        // off nothing over there is even loaded (naming its exceptions in Create did load it).
+        // The only part that names the browser of Windows: kept apart and never inlined.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool CheckWindowsBrowserAvailable()
         {
@@ -88,7 +65,8 @@ namespace Playnite.WebView
             StoreSessions.Wait();
             if (!UseWindowsBrowser)
             {
-                return CefCreator(settings, offscreen);
+                logger.Error(WebViewUnavailable.MissingMessage);
+                return new WebViewUnavailable(settings, offscreen);
             }
 
             try
@@ -111,12 +89,11 @@ namespace Playnite.WebView
             }
             catch (Exception e)
             {
-                // The window such a view made is closed by the view itself as it fails. The reason goes to the
-                // log, and the store comes up in Chromium.
-                logger.Error(e, "The Windows browser view could not be created; the store will use Chromium.");
+                // Atrio does not close over this: the view that comes up says what is missing and how to install it.
+                logger.Error(e, WebViewUnavailable.MissingMessage);
                 windowsEnvironment?.DiscardEnvironment();
                 windowsEnvironment = null;
-                return CefCreator(settings, offscreen);
+                return new WebViewUnavailable(settings, offscreen);
             }
         }
 

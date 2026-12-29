@@ -307,14 +307,14 @@ namespace Playnite.FullscreenApp
             }
         }
 
-        public override void ReleaseResources(bool releaseCefSharp = true)
+        public override void ReleaseResources()
         {
             if (ResourcesReleased)
             {
                 return;
             }
 
-            base.ReleaseResources(releaseCefSharp);
+            base.ReleaseResources();
             exitSDLEventLoop = true;
             GameController?.Dispose();
             if (Audio != null)

@@ -598,9 +598,6 @@ Palun lisa oma probleemi raportile järgnev ID:</sys:String>
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">Ei saaviidet avada, URL on sobimatus vormingus.</sys:String>
     <sys:String x:Key="LOCAppStartupError">Ei saanud rakendust käivitada.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">Veebivaate komponendi käivitamine ebaõnnestus. Playnite ei saa käivitumise protsessiga edasi minna.
-
-Rohkem teavet lehel https://playnite.link/cefstartup</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">Ei saa emulaatoreid importida puuduva või vigase definitsioonifaili tõttu.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">Menüü tegevuse käivitamine ebaõnnestus.</sys:String>
     <!--GameEdit-->

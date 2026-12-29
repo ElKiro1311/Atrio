@@ -1087,19 +1087,20 @@ namespace Playnite
             }
         }
 
-        private bool storeWebViewsUseWindowsBrowser = true;
-
-        /// <summary>The store pages of the add-ons open in the browser that Windows brings (WebView2) instead of the browser of Atrio.</summary>
+        /// <summary>
+        /// The store pages of the add-ons open in the browser that Windows brings (WebView2). There is no
+        /// other browser any more, so this always reads true; the setter accepts and discards whatever an
+        /// older settings file carries, which keeps those files loading as they always did.
+        /// </summary>
         public bool StoreWebViewsUseWindowsBrowser
         {
             get
             {
-                return storeWebViewsUseWindowsBrowser;
+                return true;
             }
 
             set
             {
-                storeWebViewsUseWindowsBrowser = value;
                 OnPropertyChanged();
             }
         }

@@ -599,9 +599,6 @@
 {2}</sys:String>
     <sys:String x:Key="LOCURLFormatError">링크를 열 수 없습니다. URL이 올바른 포맷이 아닙니다.</sys:String>
     <sys:String x:Key="LOCAppStartupError">프로그램 실행 실패.</sys:String>
-    <sys:String x:Key="LOCCefSharpInitError" xml:space="preserve">웹 보기 구성 요소를 초기화하지 못했습니다. Playnite가 시작 프로세스를 진행할 수 없습니다.
-
-자세한 내용은 https://playnite.link/cefstartup을 참고하십시오.</sys:String>
     <sys:String x:Key="LOCEmulatorImportNoDefinitionsError">정의 파일이 없거나 손상되어 에뮬레이터를 가져올 수 없습니다.</sys:String>
     <sys:String x:Key="LOCMenuActionExecError">메뉴 작업을 실행하는 데에 실패했습니다.</sys:String>
     <!--GameEdit-->

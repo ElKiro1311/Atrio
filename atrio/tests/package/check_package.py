@@ -26,6 +26,8 @@ import pack_texts  # noqa: E402
 import prune  # noqa: E402
 import to_lib  # noqa: E402
 
+# Files of the old Chromium browser (CefSharp): none of them may be in the package any more. The list
+# stays so the check keeps naming them when one comes back.
 CHROMIUM_FILES = [
     'CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.Core.Runtime.dll', 'CefSharp.Wpf.dll', 'CefSharp.OffScreen.dll',
     'CefSharp.BrowserSubprocess.Core.dll', 'Atrio.Browser.exe', 'Atrio.Browser.exe.config', 'libcef.dll',
@@ -34,7 +36,7 @@ CHROMIUM_FILES = [
     'locales/en-US.pak', 'locales/en-US_FEMININE.pak', 'locales/en-US_MASCULINE.pak', 'locales/en-US_NEUTER.pak']
 
 # The program in the root, what it loads by name (so no reference shows it) and what hasn't been proven useless yet.
-# The .NET libraries are not here: they live in lib\, which the .config files of the three programs probe.
+# The .NET libraries are not here: they live in lib\, which the .config files of the programs probe.
 PROGRAM_FILES = [
     'Atrio.exe', 'Atrio.exe.config', 'Atrio.Fullscreen.exe', 'Atrio.Fullscreen.exe.config', 'Atrio.Updater.exe',
     'Atrio.Updater.exe.config', 'Common.config', 'Playnite.dll', 'Playnite.SDK.dll', 'atrio-archivos.txt',
@@ -236,13 +238,13 @@ def report(folder, against=None, zip_path=None, against_zip=None):
         line('zip', [f'{os.path.getsize(z) / 1e6:.1f} MB' if z else '?' for z in zips])
 
 
-# The three programs probe lib\ for their .NET libraries. The CLR only honors <probing> inside <assemblyBinding>:
+# The two programs probe lib\ for their .NET libraries. The CLR only honors <probing> inside <assemblyBinding>:
 # as a direct child of <runtime> it is silently ignored and every library in lib\ stops loading.
-PROBING_CONFIGS = ['Atrio.exe.config', 'Atrio.Fullscreen.exe.config', 'Atrio.Browser.exe.config']
+PROBING_CONFIGS = ['Atrio.exe.config', 'Atrio.Fullscreen.exe.config']
 
 
 def probing_problems(folder):
-    """What is wrong with the <probing> of the three program .config files, one line each."""
+    """What is wrong with the <probing> of the program .config files, one line each."""
     problems = []
     for name in PROBING_CONFIGS:
         path = os.path.join(folder, name)
@@ -286,14 +288,17 @@ def check(folder, addons, languages=PROGRAM_LANGUAGES):
     for path, rule in prune.plan(folder):
         problems.append(f'came back: {os.path.relpath(path, folder).replace(os.sep, "/")} ({rule})')
 
-    for path in CHROMIUM_FILES + PROGRAM_FILES + LIB_FILES:
+    for path in CHROMIUM_FILES:
+        if path.lower() in lower:
+            problems.append(f'chromium file came back: {path}')
+    for path in PROGRAM_FILES + LIB_FILES:
         need(path)
 
     problems += archive_problems(folder)
     problems += probing_problems(folder)
 
     # A .NET library in the root is in the wrong place: the .config files probe lib\ instead. Playnite.dll,
-    # Playnite.SDK.dll, CefSharp and the native libraries stay in the root (see to_lib.py).
+    # Playnite.SDK.dll and the native libraries stay in the root (see to_lib.py).
     for path in sorted(files):
         if '/' in path or not path.lower().endswith('.dll') or not to_lib.belongs_in_lib(path):
             continue
@@ -475,7 +480,7 @@ NO_PROBING_CONFIG = ('<?xml version="1.0" encoding="utf-8"?>\n<configuration><ru
 
 def make_right_package(folder):
     """A package with only what has to be there, including what looks like something a rule would take."""
-    for path in CHROMIUM_FILES + PROGRAM_FILES + LIB_FILES:
+    for path in PROGRAM_FILES + LIB_FILES:
         write(folder, path, path)
     for name in PROBING_CONFIGS:
         write(folder, name, GOOD_CONFIG)
@@ -697,12 +702,18 @@ def selftest():
         expect(problems() == ['probing outside assemblyBinding, which the CLR ignores: Atrio.exe.config',
                               'missing probing in assemblyBinding: Atrio.Fullscreen.exe.config'],
                f'missing probing fails too: {problems()}')
-        write(folder, 'Atrio.Browser.exe.config', GOOD_CONFIG.replace('privatePath="lib"', 'privatePath="libs"'))
-        expect(any(p == 'probing privatePath is not lib: Atrio.Browser.exe.config' for p in problems()),
-               f'probing to another folder fails: {problems()}')
         for name in PROBING_CONFIGS:
             write(folder, name, GOOD_CONFIG)
-        expect(not problems(), f'and it passes with probing nested in the three: {problems()}')
+        expect(not problems(), f'and it passes with probing nested in the two: {problems()}')
+
+        # A file of the old Chromium browser back in the package fails the check by name.
+        write(folder, 'libcef.dll', 'chromium')
+        write_list(folder)
+        expect(any(p == 'chromium file came back: libcef.dll' for p in problems()),
+               f'a chromium file coming back fails: {problems()}')
+        os.remove(os.path.join(folder, 'libcef.dll'))
+        write_list(folder)
+        expect(not problems(), f'and it passes without it: {problems()}')
 
         # An add-on with an empty en_US.xaml and nothing else loses both the file and the folder.
         write(folder, 'Extensions/Quiet/Localization/es_es.xaml', texts(Only=''))
@@ -712,7 +723,7 @@ def selftest():
                f'an empty English file goes only when it is alone: {gone}')
         write(folder, 'Extensions/Quiet/Localization/es_es.xaml', texts(Only='Solo'))
 
-        missing = ['Atrio.exe', 'libcef.dll', 'locales/en-US.pak', 'lib/System.IO.Abstractions.dll',
+        missing = ['Atrio.exe', 'Atrio.Fullscreen.exe', 'WebView2Loader.dll', 'lib/System.IO.Abstractions.dll',
                    'Localization/fr_FR.xaml', 'Extensions/Store/extension.yaml', 'Extensions/Store/Module.dll',
                    'Extensions/Store/icon.png', 'Extensions/Store/Localization/en_US.xaml', 'lib/Shared.dll',
                    'Extensions/Store/Asked.dll']

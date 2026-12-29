@@ -1,6 +1,6 @@
 # Opens a built Atrio folder on a separate desktop, off screen and without network, and checks that the lib\ layout
-# works: the desktop program with every add-on loaded, the fullscreen program, the Atrio browser and the built-in
-# Chromium (CefSharp) each on a local page, and a third-party add-on that uses the program's own Newtonsoft.Json,
+# works: the desktop program with every add-on loaded, the fullscreen program, the Atrio browser and an offscreen
+# store view (the browser of Windows) each on a local page, and a third-party add-on that uses the program's own Newtonsoft.Json,
 # AngleSharp and Magick.NET. It works on a copy, so the folder under test is not touched.
 #
 #   open_layout.ps1 -App output\Bench
@@ -326,9 +326,9 @@ try {
     }
     if ($patternFails -eq 0 -and $atrioLog) { Pass 'no add-on load failures in atrio.log' }
 
-    # Own Chromium (CefSharp offscreen view) on its local data page, and the Atrio browser on the local file.
-    if ($guionLog -match 'navegador: navegador-ok') { Pass 'built-in Chromium (CefSharp) opened its local page' }
-    else { Fail 'built-in Chromium (CefSharp) did not report navegador-ok for its local page' }
+    # The offscreen store view (the browser of Windows) on its local data page, and the Atrio browser on the local file.
+    if ($guionLog -match 'navegador: navegador-ok') { Pass 'offscreen store view opened its local page' }
+    else { Fail 'offscreen store view did not report navegador-ok for its local page' }
     if ($guionLog -match 'pagina .*atrio-pagina-local') { Pass 'Atrio browser opened the local page' }
     else { Fail 'Atrio browser did not show the local page text (atrio-pagina-local)' }
     $engine = [regex]::Match($guionLog, 'navegador listo en [^:]*: .*\(edge (True|False)\)')
