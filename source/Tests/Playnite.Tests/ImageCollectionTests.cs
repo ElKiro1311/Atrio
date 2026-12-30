@@ -83,5 +83,43 @@ namespace Playnite.Tests
                 }
             }
         }
+
+        [Test]
+        public void FilePathImageLoadCountsLoadedBytesTest()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "atrio imgcount " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "sample.png");
+            var loadedField = typeof(ImageSourceManager).GetField("loadedSinceCollection", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.IsNotNull(loadedField);
+            var previousLoaded = (long)loadedField.GetValue(null);
+            try
+            {
+                using (var bitmap = new System.Drawing.Bitmap(16, 16))
+                {
+                    bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                }
+
+                loadedField.SetValue(null, 0L);
+                var image = ImageSourceManager.GetImage(path, true);
+                Assert.IsNotNull(image);
+
+                var counted = (long)loadedField.GetValue(null);
+                Assert.Greater(counted, 0L, "File.Exists path in ImageSourceManager.GetImage must call CountLoaded");
+            }
+            finally
+            {
+                ImageSourceManager.Cache.TryRemove(path);
+                loadedField.SetValue(null, previousLoaded);
+                CancelCollectionTimer();
+                try
+                {
+                    Directory.Delete(root, true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
     }
 }

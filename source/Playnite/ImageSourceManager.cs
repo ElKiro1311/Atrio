@@ -299,11 +299,13 @@ namespace Playnite
                     {
                         if (cached)
                         {
-                            Cache.TryAdd(source, imageData, imageData.GetSizeInMemory(),
+                            var size = imageData.GetSizeInMemory();
+                            Cache.TryAdd(source, imageData, size,
                                 new Dictionary<string, object>
                                 {
                                     { btmpPropsFld, loadProperties }
                                 });
+                            CountLoaded(size);
                         }
 
                         return imageData;

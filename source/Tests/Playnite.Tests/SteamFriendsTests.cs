@@ -1,7 +1,11 @@
 using NUnit.Framework;
 using Playnite.Atrio;
+using Playnite.WebView;
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Playnite.Tests
 {
@@ -117,6 +121,131 @@ namespace Playnite.Tests
             Assert.AreEqual("22202", SteamFriends.GetAccountId("76561197960287930"));
             Assert.IsNull(SteamFriends.GetAccountId("not a number"));
             Assert.IsNull(SteamFriends.GetAccountId("5"));
+        }
+
+        [Test]
+        public void SavedSteamSessionRequiresUnexpiredCookieOnSteamDomainTest()
+        {
+            var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(null, now));
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(Array.Empty<BridgeCookie>(), now));
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "sessionid", Value = "x", Domain = ".steampowered.com" }
+            }, now));
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "x", Domain = "notsteampowered.com" }
+            }, now));
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "", Domain = ".steampowered.com" }
+            }, now));
+            Assert.IsFalse(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "x", Domain = ".steampowered.com", Expires = now.AddMinutes(-1) }
+            }, now));
+            Assert.IsTrue(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "x", Domain = ".steampowered.com", Expires = now.AddDays(1) }
+            }, now));
+            Assert.IsTrue(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "x", Domain = "steamcommunity.com" }
+            }, now));
+            Assert.IsTrue(SteamFriends.HasSavedSteamSession(new[]
+            {
+                new BridgeCookie { Name = "steamLoginSecure", Value = "x", Domain = "store.steampowered.com" }
+            }, now));
+        }
+
+        [Test]
+        public void NoSavedSteamSessionNeverStartsBrowserTest()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-steam-nosession-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var savedJar = StoreSessions.FileJarOverride;
+            var savedLoadPage = SteamFriends.LoadPageOverride;
+            var loadCalls = 0;
+            try
+            {
+                var jar = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
+                StoreSessions.FileJarOverride = jar;
+                SteamFriends.LoadPageOverride = _ =>
+                {
+                    Interlocked.Increment(ref loadCalls);
+                    return new SteamSessionPage { Address = StoreConfig, Source = string.Empty };
+                };
+                SteamFriends.ForgetSession();
+
+                var hasSession = SteamFriends.HasSessionAsync(CancellationToken.None).GetAwaiter().GetResult();
+                var friends = SteamFriends.GetAsync("440", CancellationToken.None).GetAwaiter().GetResult();
+
+                Assert.IsFalse(hasSession);
+                Assert.AreEqual(SteamFriendsState.SignedOut, friends.State);
+                Assert.AreEqual(false, SteamFriends.KnownSession);
+                Assert.AreEqual(0, loadCalls, "no saved Steam session must not launch WebView2");
+            }
+            finally
+            {
+                StoreSessions.FileJarOverride = savedJar;
+                SteamFriends.LoadPageOverride = savedLoadPage;
+                SteamFriends.ForgetSession();
+                try
+                {
+                    Directory.Delete(tempDir, true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+
+        [Test]
+        public void SavedSteamSessionStillLoadsPageTest()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "atrio-steam-session-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var savedJar = StoreSessions.FileJarOverride;
+            var savedLoadPage = SteamFriends.LoadPageOverride;
+            var loadCalls = 0;
+            try
+            {
+                var jar = new ProtectedCookieJar(Path.Combine(tempDir, "atrio-sesiones.dat"));
+                jar.WriteAsync(new BridgeCookie
+                {
+                    Name = "steamLoginSecure",
+                    Value = "placeholder-value",
+                    Domain = ".steampowered.com",
+                    Path = "/",
+                    Expires = DateTime.UtcNow.AddDays(1)
+                }).GetAwaiter().GetResult();
+                StoreSessions.FileJarOverride = jar;
+                SteamFriends.LoadPageOverride = url =>
+                {
+                    Interlocked.Increment(ref loadCalls);
+                    return new SteamSessionPage { Address = url, Source = "\"webapi_token\":\"" + Token + "\"" };
+                };
+                SteamFriends.ForgetSession();
+
+                var hasSession = SteamFriends.HasSessionAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+                Assert.IsTrue(hasSession);
+                Assert.Greater(loadCalls, 0, "a saved Steam session must still load the page");
+            }
+            finally
+            {
+                StoreSessions.FileJarOverride = savedJar;
+                SteamFriends.LoadPageOverride = savedLoadPage;
+                SteamFriends.ForgetSession();
+                try
+                {
+                    Directory.Delete(tempDir, true);
+                }
+                catch (IOException)
+                {
+                }
+            }
         }
     }
 }

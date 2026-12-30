@@ -1,4 +1,5 @@
 using Playnite.SDK;
+using Playnite.WebView;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -121,6 +122,8 @@ namespace Playnite.Atrio
 
         private static volatile SteamSession session;
 
+        internal static Func<string, SteamSessionPage> LoadPageOverride { get; set; }
+
         /// <summary>What was found the last time, without asking: null when it wasn't asked yet.</summary>
         public static bool? KnownSession => session == null ? (bool?)null : session.State == SteamFriendsState.Ready;
 
@@ -194,9 +197,24 @@ namespace Playnite.Atrio
                 var lifetime = current?.State == SteamFriendsState.Ready ? openSessionLifetime : closedSessionLifetime;
                 if (current == null || DateTime.Now - current.Created > lifetime)
                 {
-                    current = await Task.Run(() => ReadSession(LoadPage), token).ConfigureAwait(false);
-                    session = current;
-                    logger.Info($"Steam session of the browser: {current.State}.");
+                    var hasSaved = await HasSavedSessionAsync().ConfigureAwait(false);
+                    if (hasSaved == false)
+                    {
+                        current = new SteamSession { State = SteamFriendsState.SignedOut };
+                        session = current;
+                        logger.Info($"Steam session of the browser: {current.State}.");
+                    }
+                    else if (hasSaved == null)
+                    {
+                        return new SteamSession { State = SteamFriendsState.Failed };
+                    }
+                    else
+                    {
+                        var loadPage = LoadPageOverride ?? LoadPage;
+                        current = await Task.Run(() => ReadSession(loadPage), token).ConfigureAwait(false);
+                        session = current;
+                        logger.Info($"Steam session of the browser: {current.State}.");
+                    }
                 }
 
                 return current;
@@ -205,6 +223,61 @@ namespace Playnite.Atrio
             {
                 sessionLock.Release();
             }
+        }
+
+        private static async Task<bool?> HasSavedSessionAsync()
+        {
+            try
+            {
+                var cookies = await StoreSessions.CurrentFileJar.ReadAsync().ConfigureAwait(false);
+                if (cookies == null)
+                {
+                    return null;
+                }
+
+                return HasSavedSteamSession(cookies, DateTime.UtcNow);
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                logger.Debug(e, "Failed to check the saved Steam session.");
+                return null;
+            }
+        }
+
+        /// <summary>Whether the saved cookies include an unexpired Steam session cookie, without reading or logging its value.</summary>
+        public static bool HasSavedSteamSession(IEnumerable<BridgeCookie> cookies, DateTime utcNow)
+        {
+            if (cookies == null)
+            {
+                return false;
+            }
+
+            foreach (var cookie in cookies)
+            {
+                if (cookie == null || string.IsNullOrEmpty(cookie.Name) || string.IsNullOrEmpty(cookie.Value))
+                {
+                    continue;
+                }
+
+                if (!string.Equals(cookie.Name, "steamLoginSecure", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (cookie.Expires.HasValue && cookie.Expires.Value.ToUniversalTime() <= utcNow)
+                {
+                    continue;
+                }
+
+                var domain = (cookie.Domain ?? string.Empty).TrimStart('.').ToLowerInvariant();
+                if (domain == "steampowered.com" || domain.EndsWith(".steampowered.com", StringComparison.Ordinal) ||
+                    domain == "steamcommunity.com" || domain.EndsWith(".steamcommunity.com", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>A page with the session of the browser, loaded without showing it.</summary>
