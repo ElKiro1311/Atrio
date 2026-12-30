@@ -8,7 +8,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -199,7 +201,7 @@ namespace Playnite.DesktopApp.Atrio
                 var listNeedsTidy = false;
                 foreach (var grid in ElementTreeHelper.FindVisualChildren<DataGrid>(list))
                 {
-                    if (name == "GameSummariesGridControl" && keyProperty != null && !HasCaptures(grid.ItemsSource))
+                    if (name == "GameSummariesGridControl" && keyProperty != null && !HasCaptures(ProgressiveDataGrid.GetSource(grid) ?? grid.ItemsSource))
                     {
                         foreach (var column in grid.Columns)
                         {
@@ -536,6 +538,12 @@ namespace Playnite.DesktopApp.Atrio
                     if (!(bool)grid.GetValue(WatchedProperty))
                     {
                         grid.SetValue(WatchedProperty, true);
+                        ProgressiveDataGrid.Attach(grid, name == "GameSummariesGridControl" ? GameRowHeight : AchievementRowHeight);
+                        ProgressiveDataGrid.SetCompletedCallback(grid, Schedule);
+                        grid.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnProxiedGridPreviewMouseLeftButtonDown), true);
+                        grid.AddHandler(UIElement.MouseLeftButtonUpEvent, new MouseButtonEventHandler(OnProxiedGridMouseLeftButtonUp), true);
+                        grid.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnProxiedGridPreviewKeyDown), true);
+                        grid.Sorting += OnProxiedGridSorting;
                         grid.LoadingRow += (_, __) => Schedule();
                         grid.SizeChanged += (_, e) =>
                         {
@@ -782,7 +790,7 @@ namespace Playnite.DesktopApp.Atrio
             foreach (var column in grid.Columns)
             {
                 var key = column.GetValue(keyProperty) as string;
-                if (games && key == "Captures" && !HasCaptures(grid.ItemsSource))
+                if (games && key == "Captures" && !HasCaptures(ProgressiveDataGrid.GetSource(grid) ?? grid.ItemsSource))
                 {
                     column.Visibility = Visibility.Collapsed;
                 }
@@ -818,6 +826,282 @@ namespace Playnite.DesktopApp.Atrio
         private static bool HasCaptures(System.Collections.IEnumerable items)
         {
             return items?.Cast<object>().Any(a => a?.GetType().GetProperty("HasCaptures")?.GetValue(a) as bool? == true) == true;
+        }
+
+        private static readonly ConditionalWeakTable<DataGrid, SortSnapshot> preClickSortStates =
+            new ConditionalWeakTable<DataGrid, SortSnapshot>();
+
+        private sealed class SortSnapshot
+        {
+            public bool HasSnapshot;
+            public string Path;
+            public System.ComponentModel.ListSortDirection? Direction;
+        }
+
+        private static bool IsInsideColumnHeader(DependencyObject start, DataGrid stopAt)
+        {
+            for (var current = start; current != null && !ReferenceEquals(current, stopAt); current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is DataGridColumnHeader)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool TryGetGridSortContext(
+            DataGrid grid,
+            out UserControl overview,
+            out object vm,
+            out Type vmType,
+            out string pathProp,
+            out string dirProp,
+            out string sortMethod,
+            out string defaultMethod,
+            out string resetMethod,
+            out string helperTypeName,
+            out string surfaceTypeName,
+            out string surfaceName,
+            out bool passVisibleDirection)
+        {
+            overview = null;
+            vm = null;
+            vmType = null;
+            pathProp = null;
+            dirProp = null;
+            sortMethod = null;
+            defaultMethod = null;
+            resetMethod = null;
+            helperTypeName = null;
+            surfaceTypeName = null;
+            surfaceName = null;
+            passVisibleDirection = false;
+
+            overview = FindOverviewAncestor(grid);
+            if (overview == null)
+            {
+                return false;
+            }
+
+            var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            vm = overview.GetType().GetField("_viewModel", flags)?.GetValue(overview) ?? overview.DataContext;
+            if (vm == null)
+            {
+                return false;
+            }
+
+            vmType = vm.GetType();
+            var source = ProgressiveDataGrid.GetSource(grid);
+            if (source == null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(source, vmType.GetProperty("GameSummaries")?.GetValue(vm)))
+            {
+                pathProp = "OverviewSortPath";
+                dirProp = "OverviewSortDirection";
+                sortMethod = "SortGameSummaries";
+                defaultMethod = "ApplyDefaultOverviewSort";
+                resetMethod = "ResetOverviewSortDirection";
+                helperTypeName = "PlayniteAchievements.Services.GameSummariesSortHelper";
+                surfaceTypeName = "PlayniteAchievements.Services.GameSummariesSortSurface";
+                surfaceName = "Overview";
+                passVisibleDirection = false;
+                return true;
+            }
+
+            if (ReferenceEquals(source, vmType.GetProperty("RecentAchievements")?.GetValue(vm)))
+            {
+                pathProp = "RecentSortPath";
+                dirProp = "RecentSortDirection";
+                sortMethod = "SortRecentAchievements";
+                defaultMethod = "ApplyDefaultRecentSort";
+                resetMethod = "ResetRecentAchievementsSortDirection";
+                helperTypeName = "PlayniteAchievements.Services.Achievements.AchievementSortHelper";
+                surfaceTypeName = "PlayniteAchievements.Services.Achievements.AchievementSortSurface";
+                surfaceName = "OverviewRecentAchievements";
+                passVisibleDirection = true;
+                return true;
+            }
+
+            if (ReferenceEquals(source, vmType.GetProperty("SelectedGameAchievements")?.GetValue(vm)))
+            {
+                pathProp = "SelectedGameSortPath";
+                dirProp = "SelectedGameSortDirection";
+                sortMethod = "SortSelectedGameAchievements";
+                defaultMethod = "ApplyDefaultSelectedGameSort";
+                resetMethod = "ResetAchievementsSortDirection";
+                helperTypeName = "PlayniteAchievements.Services.Achievements.AchievementSortHelper";
+                surfaceTypeName = "PlayniteAchievements.Services.Achievements.AchievementSortSurface";
+                surfaceName = "OverviewSelectedGame";
+                passVisibleDirection = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void ClearPreClickSortSnapshot(DataGrid grid)
+        {
+            if (grid != null && preClickSortStates.TryGetValue(grid, out var snapshot))
+            {
+                snapshot.HasSnapshot = false;
+            }
+        }
+
+        private static void OnProxiedGridMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is DataGrid grid)
+            {
+                ClearPreClickSortSnapshot(grid);
+            }
+        }
+
+        private static void OnProxiedGridPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (sender is DataGrid grid && (e.Key == Key.Space || e.Key == Key.Enter))
+            {
+                ClearPreClickSortSnapshot(grid);
+            }
+        }
+
+        private static void OnProxiedGridPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!(sender is DataGrid grid) || !ProgressiveDataGrid.IsAttached(grid))
+            {
+                return;
+            }
+
+            if (!IsInsideColumnHeader(e.OriginalSource as DependencyObject, grid))
+            {
+                ClearPreClickSortSnapshot(grid);
+                return;
+            }
+
+            try
+            {
+                if (!TryGetGridSortContext(grid, out _, out var vm, out var vmType, out var pathProp, out var dirProp,
+                    out _, out _, out _, out _, out _, out _, out _))
+                {
+                    return;
+                }
+
+                var snapshot = preClickSortStates.GetOrCreateValue(grid);
+                snapshot.Path = vmType.GetProperty(pathProp)?.GetValue(vm) as string;
+                snapshot.Direction = vmType.GetProperty(dirProp)?.GetValue(vm) as System.ComponentModel.ListSortDirection?;
+                snapshot.HasSnapshot = true;
+            }
+            catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(exc, "Failed to capture sorting state before click on the achievements page.");
+            }
+        }
+
+        /// <summary>
+        /// The achievements add-on's OverviewViewModel.SortDataGrid compares DataGrid.ItemsSource by reference
+        /// against its own ObservableCollections. When ProgressiveDataGrid wraps ItemsSource in a proxy, that
+        /// reference check silently skips sorting. This handler runs right after the add-on's handler: if the
+        /// add-on already reset to the default sort during this click (changing the view model's sort path/direction
+        /// compared to the snapshot taken in PreviewMouseLeftButtonDown), it keeps that result; otherwise it resolves
+        /// the next sort action and calls the matching Sort* method directly.
+        /// </summary>
+        private static void OnProxiedGridSorting(object sender, DataGridSortingEventArgs e)
+        {
+            if (!(sender is DataGrid grid) || e?.Column == null || string.IsNullOrWhiteSpace(e.Column.SortMemberPath) ||
+                !ProgressiveDataGrid.IsAttached(grid))
+            {
+                return;
+            }
+
+            try
+            {
+                if (!TryGetGridSortContext(grid, out var overview, out var vm, out var vmType,
+                    out var pathProp, out var dirProp, out var sortMethod, out var defaultMethod, out var resetMethod,
+                    out var helperTypeName, out var surfaceTypeName, out var surfaceName, out var passVisibleDirection))
+                {
+                    return;
+                }
+
+                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                var overviewType = overview.GetType();
+                var asm = overviewType.Assembly;
+
+                var currentPath = vmType.GetProperty(pathProp)?.GetValue(vm) as string;
+                var currentDir = vmType.GetProperty(dirProp)?.GetValue(vm) as System.ComponentModel.ListSortDirection?;
+                var snapshot = preClickSortStates.GetOrCreateValue(grid);
+                var hasPreClickSnapshot = snapshot.HasSnapshot;
+                var preClickPath = snapshot.Path;
+                var preClickDir = snapshot.Direction;
+                snapshot.HasSnapshot = false;
+
+                // If the add-on's own Sorting handler already changed the view model sort state (ResetToDefault)
+                // during this click, do not override it by resolving a second step on top of the reset state.
+                if (hasPreClickSnapshot &&
+                    (!string.Equals(preClickPath, currentPath, StringComparison.Ordinal) || preClickDir != currentDir))
+                {
+                    return;
+                }
+
+                var settings = overviewType.GetField("_settings", flags)?.GetValue(overview) ??
+                               vmType.GetField("_settings", flags)?.GetValue(vm);
+                var persisted = settings?.GetType().GetProperty("Persisted")?.GetValue(settings);
+                var helperType = asm.GetType(helperTypeName);
+                var surfaceType = asm.GetType(surfaceTypeName);
+                var resolve = helperType?.GetMethod("ResolveGridSortAction", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                if (resolve == null || surfaceType == null)
+                {
+                    return;
+                }
+
+                var surface = Enum.Parse(surfaceType, surfaceName);
+                var args = passVisibleDirection
+                    ? new object[] { e.Column.SortMemberPath, currentPath, currentDir, persisted, surface, e.Column.SortDirection }
+                    : new object[] { e.Column.SortMemberPath, currentPath, currentDir, persisted, surface };
+
+                var action = resolve.Invoke(null, args);
+                if (action == null)
+                {
+                    return;
+                }
+
+                var actionType = action.GetType();
+                var kind = Convert.ToInt32(actionType.GetProperty("Kind")?.GetValue(action));
+                if (kind == 1) // ApplySort
+                {
+                    var sortPath = actionType.GetProperty("SortMemberPath")?.GetValue(action) as string;
+                    var sortDir = actionType.GetProperty("Direction")?.GetValue(action) as System.ComponentModel.ListSortDirection?;
+                    if (!string.IsNullOrWhiteSpace(sortPath) && sortDir.HasValue)
+                    {
+                        vmType.GetMethod(sortMethod, flags)?.Invoke(vm, new object[] { sortPath, sortDir.Value });
+                    }
+                }
+                else if (kind == 2) // ResetToDefault
+                {
+                    vmType.GetMethod(defaultMethod, flags)?.Invoke(vm, null);
+                }
+
+                overviewType.GetMethod(resetMethod, flags)?.Invoke(overview, null);
+            }
+            catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(exc, "Failed to apply sorting on the achievements page.");
+            }
+        }
+
+        private static UserControl FindOverviewAncestor(DependencyObject start)
+        {
+            for (DependencyObject up = start; up != null; up = VisualTreeHelper.GetParent(up))
+            {
+                if (up is UserControl control && control.GetType().FullName == OverviewType)
+                {
+                    return control;
+                }
+            }
+
+            return null;
         }
 
         private static void SetProperty(DependencyObject control, string name, object value)
