@@ -204,5 +204,49 @@ namespace Playnite.Tests
                 PageFade.Play(new SlowPage());
             });
         }
+
+        [Test]
+        public void PagesUseABitmapCacheDuringTheFadeAndClearItAfterTest()
+        {
+            var host = Host();
+            var page = new SlowPage();
+            var under = new Border();
+
+            PageFade.Prepare(page);
+            PageFade.Cover(page, under, () => { });
+            host.Content = page;
+            PageFade.Play(page);
+
+            Assert.IsTrue(PumpUntil(() => page.HasAnimatedProperties), "the fade must start");
+            Assert.IsInstanceOf<BitmapCache>(page.CacheMode, "the incoming page should be cached during the fade");
+            Assert.IsInstanceOf<BitmapCache>(under.CacheMode, "the outgoing page should be cached during the fade");
+
+            Assert.IsTrue(PumpUntil(() => page.Opacity == 1 && Settled(page)), "the fade must finish");
+            Assert.IsNull(page.CacheMode, "the cache of the incoming page must be released afterwards");
+            Assert.IsNull(under.CacheMode, "the cache of the outgoing page must be released afterwards");
+        }
+
+        [Test]
+        public void AnExistingCacheModeIsLeftAloneTest()
+        {
+            var host = Host();
+            var existing = new BitmapCache(2.0);
+            var underExisting = new BitmapCache(1.5);
+            var page = new SlowPage { CacheMode = existing };
+            var under = new Border { CacheMode = underExisting };
+
+            PageFade.Prepare(page);
+            PageFade.Cover(page, under, () => { });
+            host.Content = page;
+            PageFade.Play(page);
+
+            Assert.IsTrue(PumpUntil(() => page.HasAnimatedProperties), "the fade must start");
+            Assert.AreSame(existing, page.CacheMode);
+            Assert.AreSame(underExisting, under.CacheMode);
+
+            Assert.IsTrue(PumpUntil(() => page.Opacity == 1 && Settled(page)), "the fade must finish");
+            Assert.AreSame(existing, page.CacheMode);
+            Assert.AreSame(underExisting, under.CacheMode);
+        }
     }
 }

@@ -30,6 +30,8 @@ namespace Playnite.Atrio
             public int Generation;
             public TranslateTransform Raise;
             public bool Fading;
+            public bool CachedView;
+            public bool CachedUnder;
             // What stays on screen under the page while it shows up, and who is told when it isn't needed anymore.
             public UIElement Under;
             public Action Done;
@@ -191,6 +193,20 @@ namespace Playnite.Atrio
             state.Fading = true;
             FramePacer.Current.KeepFor(duration + TimeSpan.FromMilliseconds(50));
 
+            // Composite each page from one cached surface while it fades and rises, instead of redrawing its
+            // whole visual tree (and any effects inside it) into an intermediate surface on every frame.
+            if (view.CacheMode == null)
+            {
+                view.SetCurrentValue(UIElement.CacheModeProperty, new BitmapCache());
+                state.CachedView = true;
+            }
+
+            if (state.Under != null && state.Under.CacheMode == null)
+            {
+                state.Under.SetCurrentValue(UIElement.CacheModeProperty, new BitmapCache());
+                state.CachedUnder = true;
+            }
+
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             var fade = new DoubleAnimation(0, 1, duration) { EasingFunction = ease };
             fade.Completed += (_, __) => Finish(view, state, generation);
@@ -212,6 +228,12 @@ namespace Playnite.Atrio
             state.Raise = null;
             view.InvalidateProperty(UIElement.OpacityProperty);
             view.InvalidateProperty(UIElement.RenderTransformProperty);
+            if (state.CachedView)
+            {
+                state.CachedView = false;
+                view.InvalidateProperty(UIElement.CacheModeProperty);
+            }
+
             Release(state);
         }
 
@@ -219,11 +241,17 @@ namespace Playnite.Atrio
         {
             var under = state.Under;
             var done = state.Done;
+            var cachedUnder = state.CachedUnder;
             state.Under = null;
             state.Done = null;
+            state.CachedUnder = false;
             // Taken off the screen first, and only then left without its fade.
             done?.Invoke();
             under?.BeginAnimation(UIElement.OpacityProperty, null);
+            if (cachedUnder)
+            {
+                under?.InvalidateProperty(UIElement.CacheModeProperty);
+            }
         }
 
         private static void StopAnimations(FrameworkElement view, State state)
@@ -236,6 +264,11 @@ namespace Playnite.Atrio
             state.Fading = false;
             view.BeginAnimation(UIElement.OpacityProperty, null);
             state.Raise.BeginAnimation(TranslateTransform.YProperty, null);
+            if (state.CachedView)
+            {
+                state.CachedView = false;
+                view.InvalidateProperty(UIElement.CacheModeProperty);
+            }
         }
     }
 }
